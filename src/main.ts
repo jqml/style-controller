@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { QuickBar } from "./quick-bar";
 import {
   Plugin,
   PluginSettingTab,
@@ -113,6 +114,7 @@ const READING_EDITING_LAYOUT_NATIVE = "native";
 const READING_EDITING_LAYOUT_MATCHED = "matched";
 const LEGACY_SETTINGS_ICON_POSITION_THEMEPRO = "themepro";
 const DEFAULT_INTERFACE_SETTINGS = {
+  quickBarVisible: false,
   bottomLeftControlsPosition: BOTTOM_LEFT_CONTROLS_POSITION_NATIVE,
   readingEditingLayout: READING_EDITING_LAYOUT_NATIVE
 };
@@ -1013,6 +1015,12 @@ export default class StyleControllerPlugin extends Plugin {
     warnUnsafeStylePatterns(this.settings);
     this.settingTab = new StyleControllerSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
+    this.quickBar = new QuickBar(this, {
+      normalizePathText, matchesOverride, normalizeOverride, validateOverrideSection,
+      normalizeCssSizeText, normalizeHexColor, isValidLineHeightValue,
+      defaults: DEFAULT_OVERRIDE_MODULES, fields: PROFILE_GROUP_FIELDS
+    });
+    this.quickBar.start();
     this.registerEvent(this.app.workspace.on("layout-change", () => this.applyStyles()));
     this.registerEvent(this.app.workspace.on("file-open", () => this.applyStyles()));
     this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.applyStyles()));
@@ -1050,6 +1058,7 @@ export default class StyleControllerPlugin extends Plugin {
     this.settingsWrite = operation.catch(() => {});
     await operation;
     this.applyStyles();
+    this.quickBar?.saved();
   }
 
   installBaseStyles() {
@@ -1057,6 +1066,8 @@ export default class StyleControllerPlugin extends Plugin {
   }
 
   removeStyles() {
+    this.quickBar?.dispose();
+    this.quickBar = undefined;
     this.pdfExportScopes?.forEach((entry) => entry.cleanup());
     this.pdfExportScopes?.clear();
     this.readingGeneration = (this.readingGeneration || 0) + 1;
@@ -1540,6 +1551,7 @@ function normalizeInterfaceSettings(interfaceSettings) {
   const configuredPosition = source.bottomLeftControlsPosition ?? source.settingsIconPosition;
   return {
     ...DEFAULT_INTERFACE_SETTINGS,
+    quickBarVisible: source.quickBarVisible === true,
     bottomLeftControlsPosition: configuredPosition === BOTTOM_LEFT_CONTROLS_POSITION_LEFT
       || configuredPosition === LEGACY_SETTINGS_ICON_POSITION_THEMEPRO
       ? BOTTOM_LEFT_CONTROLS_POSITION_LEFT
@@ -1633,7 +1645,8 @@ function normalizeCodeBackgroundStates(profile, source, optional) {
     const hasCustomValue = Object.prototype.hasOwnProperty.call(source, stateFields.value);
     const legacyValue = String(source[field] ?? "").trim();
 
-    if (optional && !hasEnabledState && !hasCustomValue && !legacyValue) {
+    if (optional && !legacyValue && ((!hasEnabledState && !hasCustomValue)
+      || (source[stateFields.enabled] === "" && source[stateFields.value] === ""))) {
       profile[stateFields.enabled] = "";
       profile[stateFields.value] = "";
       profile[field] = "";
@@ -1809,7 +1822,9 @@ function sanitizeProfile(profile, source = {}) {
   normalized.paragraphSpacing = ["matched", "document", "native"].includes(normalized.paragraphSpacing) ? normalized.paragraphSpacing : "";
   normalized.imageAlignment = normalizeImageAlignment(normalized.imageAlignment);
   normalized.imageWidth = normalizeCssSizeText(normalized.imageWidth);
-  normalized.imageRespectExplicitSize = normalizeImageRespectExplicitSize(normalized.imageRespectExplicitSize);
+  if (!["on", "off"].includes(normalized.imageRespectExplicitSize)) {
+    normalized.imageRespectExplicitSize = normalizeImageRespectExplicitSize(normalized.imageRespectExplicitSize);
+  }
   return normalized;
 }
 
@@ -1819,6 +1834,8 @@ function normalizeImageAlignment(value) {
 }
 
 function normalizeImageRespectExplicitSize(value) {
+  if (value === "on") return "true";
+  if (value === "off") return "false";
   if (value === false || String(value || "").trim().toLowerCase() === "false") return "false";
   if (value === true || String(value || "").trim().toLowerCase() === "true") return "true";
   return "";
@@ -4224,6 +4241,13 @@ class StyleControllerSettingTab extends PluginSettingTab {
     const root = parent.createDiv({ cls: "osc-profile" });
     root.createEl("div", { text: "Interface", cls: "osc-section-heading" });
     this.renderSectionActions(root, context);
+    new Setting(root)
+      .setName("Show per-file quick bar")
+      .setDesc("Docks automatically inside Bar Organizer when enabled; otherwise shows a slim bar above notes.")
+      .addToggle(toggle => toggle.setValue(context.value.quickBarVisible).onChange(value => {
+        context.value.quickBarVisible = value;
+        this.noteDraftMutation(context.value);
+      }));
     new Setting(root)
       .setName("Bottom-left controls position")
       .setDesc("Choose whether the Help and Settings controls stay in native Obsidian order or move together to the left of the vault footer.")

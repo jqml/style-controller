@@ -1,3 +1,4 @@
+import { homedir as userHome } from "node:os";
 // Pro-only UI regression. Test changes are restored byte-for-byte in finally.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -6,7 +7,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 const directory = process.env.SC_EVIDENCE_DIR;
 assert.ok(directory, 'Set SC_EVIDENCE_DIR'); mkdirSync(directory, { recursive: true });
-const vault = '/Users/pat/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian Pro';
+const vault = userHome() + "/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian Pro";
 const dataPath = path.join(vault,'.obsidian/plugins/style-controller/data.json');
 const original = readFileSync(dataPath), notePath = path.join(vault,'Cambridge/Appendix/pKa.md');
 const hash = value => createHash('sha256').update(value).digest('hex');

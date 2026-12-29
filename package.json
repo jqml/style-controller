@@ -1,6 +1,6 @@
 {
   "name": "style-controller",
-  "version": "0.1.40",
+  "version": "0.1.41",
   "description": "Manage reusable style profiles, path overrides, and visual settings through a native settings interface.",
   "main": "main.js",
   "scripts": {
@@ -22,11 +22,13 @@
   "author": "JQML",
   "license": "MIT",
   "devDependencies": {
+    "@types/jsdom": "^21.1.7",
     "@types/node": "^20.11.30",
     "@typescript-eslint/parser": "^8.64.0",
     "esbuild": "^0.28.1",
     "eslint": "^9.39.5",
     "eslint-plugin-obsidianmd": "^0.4.1",
+    "jsdom": "^26.1.0",
     "obsidian": "^1.13.0",
     "typescript": "^5.4.2"
   }

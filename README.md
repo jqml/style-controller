@@ -1,10 +1,19 @@
 # Style Controller
 
-Latest release: **0.1.40**. See [release notes](RELEASE_NOTES.md) for the changes since 0.1.39.
+Latest release: **0.1.41**. See [release notes](RELEASE_NOTES.md) for the changes since 0.1.40.
 
 Style Controller is an Obsidian plugin for managing reusable style profiles, path overrides, and visual settings through a native settings interface. It applies profile values as CSS custom properties consumed by the plugin's static stylesheet; it does not edit theme files, snippets, or notes.
 
 Obsidian Appearance owns the base text font family and font size. Style Controller preserves legacy stored values for compatibility but no longer applies or exposes those overlapping controls. Its Line height control uses an explicit numeric value and unit, including a unitless ratio option.
+
+## Per-file quick bar
+
+In **Interface**, enable **Show per-file quick bar** and choose **Apply** to show a slim row above Editing and Reading views. The standalone row starts hidden. With Bar Organizer enabled, its Style section takes over automatically and follows the organizer’s visibility and placement. Disabling the section restores the standalone preference.
+
+- Choose **File** for this note or switch to **Folder** for its parent and descendants. Vault-root notes use File scope. Dots indicate enabled overrides and modules.
+- **Img** controls width, alignment and explicit sizes. **View** controls Reading layout, extra blank lines, PDF matching and line height. **Style** controls colors and weights.
+- Choose **Inherit** or **Clear** to remove one value. **↺** deletes the entire override for the selected scope, including fields set in Settings. Other matching overrides still apply in their existing order. Edits save immediately to plugin data and leave note text untouched.
+- **Toggle per-file style quick bar** toggles the organizer while hosted. **Open per-file style controls** opens Style even when the bar is hidden. Escape closes the panel.
 
 ## Safety warning
 

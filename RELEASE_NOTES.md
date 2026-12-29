@@ -1,3 +1,9 @@
+# Style Controller 0.1.41
+
+The new per-file quick bar docks in Bar Organizer v1 across Editing and Reading views. Without a host, enable **Show per-file quick bar** in Interface. The standalone preference defaults to off.
+
+Choose File or Folder to edit image rules, view and PDF options, colors, and typography. Reset removes the selected override. The two new commands toggle the bar and open style controls directly. Existing image-size preferences remain supported, and repeated saves preserve inherited code-background fields.
+
 # Style Controller 0.1.40
 
 This release adds the validated settings and image improvements developed since 0.1.39. The compact two-level navigation, lazy rendering, existing profiles, saved configurations, Reading View matching, and PDF export remain available.

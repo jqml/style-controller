@@ -1,3 +1,4 @@
+import { homedir as userHome } from "node:os";
 // Pro-only, read-only reproduction: native table cell editing must not enlarge images.
 // SC_BASELINE_CSS optionally records the pre-fix CSS before verifying the candidate.
 import assert from 'node:assert/strict';
@@ -8,7 +9,7 @@ import path from 'node:path';
 const directory = process.env.SC_EVIDENCE_DIR;
 assert.ok(directory, 'Set SC_EVIDENCE_DIR');
 mkdirSync(directory, { recursive: true });
-const vault = '/Users/pat/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian Pro';
+const vault = userHome() + "/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian Pro";
 const note = 'Cambridge/Appendix/pKa.md';
 const dataPath = path.join(vault, '.obsidian/plugins/style-controller/data.json');
 const data = readFileSync(dataPath), original = readFileSync(path.join(vault, note));

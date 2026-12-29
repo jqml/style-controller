@@ -2249,3 +2249,75 @@ body.style-controller-bottom-left-controls-left .workspace-split.mod-primary-spl
   flex: 0 0 auto;
   padding: 0 8px;
 }
+
+/* Per-note controls share one row in standalone and hosted placements. */
+.osc-quick-bar + .view-content { flex: 1 1 auto; min-height: 0; }
+.osc-quick-bar {
+  flex: none;
+  padding: 3px 10px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.osc-qb-controls, .osc-qb-row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+.osc-qb-controls { overflow-x: auto; white-space: nowrap; }
+.osc-qb-controls button, .osc-qb-popover button {
+  position: relative;
+  flex: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--text-muted);
+  height: 26px;
+  padding: 0 7px;
+  font-size: var(--font-ui-smaller);
+}
+.osc-qb-controls .osc-qb-scope {
+  border-radius: 20px;
+  background: var(--background-secondary);
+}
+.osc-qb-controls .osc-qb-hide { margin-inline-start: auto; }
+.osc-qb-controls button:hover, .osc-qb-popover button:hover,
+.osc-qb-popover button[aria-pressed="true"] {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+.osc-qb-popover button[aria-pressed="true"] { color: var(--text-accent); }
+.osc-qb-active::after {
+  content: "";
+  position: absolute;
+  inset: 3px 2px auto auto;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--interactive-accent);
+}
+.osc-qb-popover {
+  position: fixed;
+  z-index: var(--layer-popover, 30);
+  box-sizing: border-box;
+  width: 270px;
+  padding: 10px;
+  display: grid;
+  gap: 10px;
+  overflow: auto;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-s);
+  font-size: var(--font-ui-small);
+}
+.osc-qb-popover[aria-label="Style"] { width: 280px; }
+.osc-qb-row { flex-wrap: wrap; margin-top: 3px; }
+.osc-qb-row button { padding-inline: 4px; font-size: 11px; }
+.osc-qb-popover input:not([type="color"]) { width: 100%; margin-top: 4px; }
+.osc-qb-popover [data-field$="Color"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+@media (pointer: coarse) {
+  .osc-qb-controls button, .osc-qb-popover button { min-height: 36px; min-width: 36px; }
+}

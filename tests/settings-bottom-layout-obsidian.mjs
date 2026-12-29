@@ -1,3 +1,4 @@
+import { homedir as userHome } from "node:os";
 // Pro-only layout regression. Uses real wheel input; never saves plugin settings.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -7,7 +8,7 @@ const directory = process.env.SC_EVIDENCE_DIR;
 assert.ok(directory, "Set SC_EVIDENCE_DIR");
 const before = process.env.SC_BOTTOM_STAGE === "before";
 mkdirSync(directory, { recursive: true });
-const dataPath = "/Users/pat/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian Pro/.obsidian/plugins/style-controller/data.json";
+const dataPath = userHome() + "/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian Pro/.obsidian/plugins/style-controller/data.json";
 const originalData = readFileSync(dataPath);
 function evaluate(body) {
   const code = `(async()=>{if(app.vault.getName()!=='Obsidian Pro')throw Error('Pro only');const p=app.plugins.plugins['style-controller'],tab=p.settingTab;${body}})()`;

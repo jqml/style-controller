@@ -24,7 +24,7 @@ const bundle = await build({
       buildApi.onResolve({ filter: /^obsidian$/ }, () => ({ path: "obsidian", namespace: "test-stub" }));
       buildApi.onLoad({ filter: /.*/, namespace: "test-stub" }, () => ({
         contents: `
-          export class Plugin {} export class MarkdownRenderChild { constructor(containerEl) { this.containerEl = containerEl; } }
+          export class MarkdownView {} export class Plugin {} export class MarkdownRenderChild { constructor(containerEl) { this.containerEl = containerEl; } }
           export class PluginSettingTab {}
           export class Modal {} export class Menu {}
           export class Notice {}

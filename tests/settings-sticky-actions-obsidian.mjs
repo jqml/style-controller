@@ -1,3 +1,4 @@
+import { homedir as userHome } from "node:os";
 // Native Pro-only sticky regression. Temporary fixtures and all saved bytes are restored.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -6,7 +7,7 @@ import path from "node:path";
 const directory = process.env.SC_EVIDENCE_DIR;
 assert.ok(directory, "Set SC_EVIDENCE_DIR");
 mkdirSync(directory, { recursive: true });
-const dataPath = "/Users/pat/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian Pro/.obsidian/plugins/style-controller/data.json";
+const dataPath = userHome() + "/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian Pro/.obsidian/plugins/style-controller/data.json";
 const originalData = readFileSync(dataPath);
 function evaluate(body) {
   const code = `(async()=>{if(app.vault.getName()!=='Obsidian Pro')throw Error('Pro only');const p=app.plugins.plugins['style-controller'],tab=p.settingTab,t=window.__scStickyRegression,d=tab.containerEl.ownerDocument,w=window.electron.remote.BrowserWindow.getAllWindows().find(w=>w.getTitle().startsWith('Settings - Obsidian Pro'));${body}})()`;

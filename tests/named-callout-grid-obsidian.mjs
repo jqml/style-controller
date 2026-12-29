@@ -1,3 +1,4 @@
+import { homedir as userHome } from "node:os";
 // Pro-only published-layout comparison and independent named-card actions.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -6,7 +7,7 @@ import path from "node:path";
 const directory = process.env.SC_EVIDENCE_DIR;
 assert.ok(directory, "Set SC_EVIDENCE_DIR");
 mkdirSync(directory, { recursive: true });
-const dataPath = "/Users/pat/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian Pro/.obsidian/plugins/style-controller/data.json";
+const dataPath = userHome() + "/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian Pro/.obsidian/plugins/style-controller/data.json";
 const originalData = readFileSync(dataPath);
 const publishedCss = execFileSync("git", ["show", "0.1.39:styles.css"], { encoding: "utf8" });
 function evaluate(body) {

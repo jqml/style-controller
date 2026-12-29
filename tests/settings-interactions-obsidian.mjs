@@ -1,3 +1,4 @@
+import { homedir as userHome } from "node:os";
 // Native Pro-only regression: one mouse event pair per click; original data restored byte for byte.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -7,7 +8,7 @@ const directory = process.env.SC_EVIDENCE_DIR;
 assert.ok(directory, "Set SC_EVIDENCE_DIR");
 mkdirSync(directory, { recursive: true });
 const pluginId = process.env.SC_PLUGIN_ID || "style-controller";
-const pluginDirectory = "/Users/pat/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian Pro/.obsidian/plugins/style-controller";
+const pluginDirectory = userHome() + "/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian Pro/.obsidian/plugins/style-controller";
 const dataPath = path.join(pluginDirectory, "data.json");
 const originalData = readFileSync(dataPath);
 writeFileSync(path.join(directory, "data-before.json"), originalData);
