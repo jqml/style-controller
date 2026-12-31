@@ -1022,7 +1022,7 @@ export default class StyleControllerPlugin extends Plugin {
     this.addSettingTab(this.settingTab);
     this.quickBar = new QuickBar(this, {
       normalizePathText, matchesOverride, normalizeOverride, validateOverrideSection,
-      normalizeCssSizeText, normalizeHexColor, validateFont,
+      normalizeCssSizeText, normalizeHexColor, validateFont, ensureFontDatalist,
       defaults: DEFAULT_OVERRIDE_MODULES, fields: PROFILE_GROUP_FIELDS
     });
     this.quickBar.start();
@@ -1501,13 +1501,13 @@ export default class StyleControllerPlugin extends Plugin {
     }
   }
 
-  getProfileForPath(path) {
+  getProfileForPath(path, excludedOverride = undefined) {
     let profile = { ...DEFAULT_PROFILE, ...this.settings.global };
     let name = "global";
     let overrideFontFamily = "";
 
     for (const override of this.settings.overrides) {
-      if (!override.enabled || !matchesOverride(path, override)) continue;
+      if (override === excludedOverride || !override.enabled || !matchesOverride(path, override)) continue;
       if (override.modules?.baseText === true) {
         const font = cssValue(override.profile.fontFamily);
         overrideFontFamily = font.toLowerCase() === "inherit" ? "" : cssFontValue(font) || overrideFontFamily;
@@ -3566,9 +3566,9 @@ function normalizeUserPathPattern(path) {
   return normalizePath(String(path || "")).replace(/^\/+|\/+$/g, "");
 }
 
-function ensureFontDatalist() {
-  if (document.getElementById("osc-font-suggestions")) return;
-  const datalist = document.body.createEl("datalist", { attr: { id: "osc-font-suggestions" } });
+function ensureFontDatalist(doc = document) {
+  if (doc.getElementById("osc-font-suggestions")) return;
+  const datalist = doc.body.createEl("datalist", { attr: { id: "osc-font-suggestions" } });
   FONT_SUGGESTIONS.forEach((font) => datalist.createEl("option", { value: font }));
 }
 

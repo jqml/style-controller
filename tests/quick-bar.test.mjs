@@ -61,16 +61,25 @@ const obsidian = {
   PluginSettingTab: Stub, normalizePath: value => value,
   Notice: class { constructor(message) { notices.push(message); } }
 };
-compileFunction(bundle.outputFiles[0].text, ["module", "require", "document"])(record, () => obsidian, { fonts: { check: () => true }, getElementById: () => ({}) });
+const documentStub = { fonts: { check: () => true } };
+compileFunction(bundle.outputFiles[0].text, ["module", "require", "document", "window"])(
+  record, () => obsidian, documentStub, { getComputedStyle: el => el.ownerDocument.defaultView.getComputedStyle(el) }
+);
 const { default: Plugin, normalizeInterfaceSettings, DEFAULT_INTERFACE_SETTINGS } = record.exports;
 const tick = () => new Promise(resolve => globalThis.setImmediate(resolve));
 
 async function setup(t, visible = true, ready = false) {
   const { window } = new JSDOM("<body></body>");
   const doc = window.document;
+  Object.assign(documentStub, {
+    body: doc.body, createElement: doc.createElement.bind(doc), getElementById: doc.getElementById.bind(doc)
+  });
   const proto = window.HTMLElement.prototype;
+  proto.setCssStyles = function(styles) { Object.assign(this.style, styles); };
   proto.createEl = function(tag, options = {}) {
     const el = doc.createElement(tag);
+    for (const [name, value] of Object.entries(options.attr || {})) el.setAttribute(name, value);
+    if (options.value) el.value = options.value;
     el.textContent = options.text || "";
     el.className = options.cls || "";
     this.append(el);
@@ -182,11 +191,13 @@ for (const ready of [true, false]) {
     await click(".osc-qb-scope");
     await click(".osc-qb-img");
     await chip("imageWidth", "400px");
+    await click(apply);
     assert.equal(section.getBadge(view), "Style · Folder");
     assert.equal(calls.at(-1), "style-controller");
     await click(".osc-qb-scope");
     await click(".osc-qb-text");
     await chip("textWeight", "500");
+    await click(apply);
     assert.equal(section.getBadge(view), "Style · File");
     plugin.settings.overrides.at(-1).enabled = false;
     assert.equal(section.getBadge(view), "Style · Folder");
@@ -238,6 +249,7 @@ for (const scope of ["file", "folder"]) {
       const el = get(".osc-qb-popover input");
       el.focus();
       el.value = value;
+      el.dispatchEvent(new window.Event("input"));
       if (enter) el.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter" }));
       else el.blur();
       await tick();
@@ -247,34 +259,42 @@ for (const scope of ["file", "folder"]) {
     await click(".osc-qb-img");
     await input("url(bad)");
     await chip("imageWidth", "Inherit");
+    await click(apply);
     assert.equal(plugin.settings.overrides.length, 1);
     await chip("imageWidth", "500px");
+    await click(apply);
     assert.match(item().id, /^qb-/);
     assert.equal(item().type, scope);
     assert.equal(item().pattern, scope === "folder" ? "Work" : "Work/Note.md");
     assert.ok(get(".osc-qb-scope.osc-qb-active"));
     assert.ok(get(".osc-qb-img.osc-qb-active"));
     await chip("imageWidth", "Inherit");
+    await click(apply);
     assert.equal(item().modules.images, false);
     item().enabled = false;
     await input("60%", true);
     assert.ok(item().enabled && item().modules.images);
     await chip("imageAlignment", "Center");
+    await click(apply);
     await chip("imageRespectExplicitSize", "Off");
+    await click(apply);
     await click(".osc-qb-text");
     await input("invalid");
     assert.equal(item().profile.fontFamily, "");
     await input("Custom, Arial, serif", true);
     assert.equal(item().profile.fontFamily, "Custom, Arial, serif");
     await chip("fontFamily", "Georgia");
+    await click(apply);
     for (const field of ["textColor", "backgroundColor"]) {
       const color = get('[data-field="' + field + '"] input');
       color.value = "#123456";
       color.dispatchEvent(new window.Event("change"));
+      await click(apply);
       await tick();
       assert.equal(item().profile[field], "#123456");
     }
     await chip("textWeight", "500");
+    await click(apply);
     const expected = {
       imageWidth: "60%", imageAlignment: "center", imageRespectExplicitSize: "off",
       fontFamily: georgia, textWeight: "500",
@@ -288,10 +308,12 @@ for (const scope of ["file", "folder"]) {
     for (const field of ["textColor", "backgroundColor", "textWeight", "fontFamily"]) {
       assert.equal(item().modules.baseText, true);
       await chip(field, field.endsWith("Color") ? "Clear" : "Inherit");
+      await click(apply);
       assert.equal(item().profile[field], "");
     }
     assert.equal(item().modules.baseText, false);
     await chip("fontFamily", "Georgia");
+    await click(apply);
     await click(".osc-qb-reset");
     assert.equal(plugin.getProfileForPath(views[0].file.path).overrideFontFamily, "");
     await click(".osc-qb-reset");
@@ -444,9 +466,12 @@ test("minimal controls reuse the existing image rule and preserve other modules"
   await click(".osc-qb-img");
   assert.equal(get('[data-field="imageWidth"] [aria-pressed="true"]').textContent, "240px");
   await chip("imageAlignment", "Left");
+  await click(apply);
   await click(".osc-qb-text");
   await chip("fontFamily", "Inter");
+  await click(apply);
   await chip("fontFamily", "Inherit");
+  await click(apply);
   assert.equal(plugin.settings.overrides.length, 2);
   const item = plugin.settings.overrides.at(-1);
   assert.equal(item.id, "existing");
@@ -457,7 +482,7 @@ test("minimal controls reuse the existing image rule and preserve other modules"
 });
 
 test("All edits six headings relative to effective sizes and leaves Title alone", async t => {
-  const { plugin, click, chip, get } = await setup(t);
+  const { plugin, click, chip, get, window } = await setup(t);
   plugin.settings.global.h1FontFamily = inter;
   const levels = ["h1", "h2", "h3", "h4", "h5", "h6"];
   levels.forEach((level, i) => { plugin.settings.global[level + "Size"] = (30 - i) + "px"; });
@@ -465,6 +490,7 @@ test("All edits six headings relative to effective sizes and leaves Title alone"
   await click(".osc-qb-headings");
   await chip("level", "Title");
   await chip("titleSize", "40px");
+  await click(apply);
   await chip("level", "H1");
   assert.match(get('[data-field="h1Size"] .osc-qb-hint').textContent, /30px/);
   assert.match(get('[data-field="h1FontFamily"] .osc-qb-hint').textContent, /Inter/);
@@ -472,23 +498,36 @@ test("All edits six headings relative to effective sizes and leaves Title alone"
   for (const size of ["1.4rem", "invalid"]) {
     custom.focus();
     custom.value = size;
+    custom.dispatchEvent(new window.Event("input"));
     custom.blur();
+    await click(apply);
     await tick();
     assert.equal(item().profile.h1Size, "1.4rem");
   }
   await chip("h1Size", "24px");
+  await click(apply);
   await chip("level", "All");
   await chip("allFontFamily", "Georgia");
+  await click(apply);
   assert.equal(get('[data-field="level"]').querySelectorAll(".osc-qb-active").length, 8);
   await chip("allSize", "+2px");
+  await click(apply);
   levels.forEach((level, i) => {
     assert.equal(item().profile[level + "FontFamily"], georgia);
     assert.equal(item().profile[level + "Size"], i ? (32 - i) + "px" : "26px");
   });
   await chip("allSize", "−2px");
+  await click(apply);
   assert.equal(item().profile.h1Size, "24px");
   await chip("allSize", "Reset sizes");
+  await chip("allSize", "+2px");
+  await chip("level", "H1");
+  assert.equal(get(fieldInput("h1Size")).value, "32px");
+  await chip("level", "All");
+  await chip("allSize", "Reset sizes");
+  await click(apply);
   await chip("allFontFamily", "Inherit");
+  await click(apply);
   for (const level of levels) {
     assert.equal(item().profile[level + "Size"], "");
     assert.equal(item().profile[level + "FontFamily"], "");
@@ -499,12 +538,16 @@ test("All edits six headings relative to effective sizes and leaves Title alone"
     const font = level.toLowerCase() + "FontFamily", size = level.toLowerCase() + "Size";
     await chip("level", level);
     await chip(font, "Inter");
+    await click(apply);
     await chip(size, "20px");
+    await click(apply);
     assert.ok(item().modules.headings);
     assert.equal(item().profile[font], inter);
     assert.equal(item().profile[size], "20px");
     await chip(font, "Inherit");
+    await click(apply);
     await chip(size, "Inherit");
+    await click(apply);
     assert.equal(item().modules.headings, false);
   }
 });
@@ -514,6 +557,7 @@ test("Rules lists all targets, highlights matches, opens, edits, toggles and del
   await click(".osc-qb-scope");
   await click(".osc-qb-img");
   await chip("imageWidth", "240px");
+  await click(apply);
   const id = plugin.settings.overrides.at(-1).id;
   const rows = () => [...doc.querySelectorAll(".osc-qb-rule")];
   const action = async (index, label) => {
@@ -560,7 +604,7 @@ test("compact cards filter 21 rules and keep metadata and module edits in one gu
   tab.containerEl = tab.pageEl = page;
   tab.app = plugin.app;
   // Exercise the real card, font field, PathSuggest and draft lifecycle in isolation.
-  tab.renderSectionPreview = tab.renderBaseTextControls = tab.renderViewsExportControls = () => {};
+  tab.renderBaseTextControls = tab.renderViewsExportControls = () => {};
   tab.display = () => {
     tab.clearScrollableTextFields();
     page.replaceChildren();
@@ -587,7 +631,7 @@ test("compact cards filter 21 rules and keep metadata and module edits in one gu
   assert.equal(page.querySelectorAll(".osc-override-subnav button").length, 7);
   assert.equal(tab.pathSuggests.length, 1);
   const name = '[data-name="Name"] input', font = '[data-osc-field="fontFamily"] input';
-  const apply = ".osc-section-actions .mod-cta";
+  const settingsApply = ".osc-section-actions .mod-cta";
   const saved = () => plugin.settings.overrides.at(-1);
   const before = writes.length;
   input(name, "Renamed");
@@ -595,23 +639,30 @@ test("compact cards filter 21 rules and keep metadata and module edits in one gu
   await click('[data-module="images"]');
   assert.equal(get(font), null);
   assert.equal(get(name).value, "Renamed");
-  await click(apply);
+  await click(settingsApply);
   assert.equal(writes.length, before);
   assert.equal(saved().name, "Project 19");
   await click('[data-module="baseText"]');
   assert.equal(get(font).value, "invalid");
+  const previewFont = () => get(".osc-base-preview").style.getPropertyValue("--osc-override-font-family");
   input(font, georgia);
+  assert.equal(previewFont(), georgia);
+  assert.equal(saved().profile.fontFamily, inter);
   await click(".osc-override-toolbar button");
   assert.equal(plugin.settings.overrides.length, 21);
   await click(".osc-section-actions button");
   assert.equal(get(name).value, "Project 19");
   assert.equal(get(font).value, inter);
+  assert.equal(previewFont(), inter);
   input(name, "Renamed");
   input(font, georgia);
   await click('[data-module="images"]');
-  await click(apply);
+  await click(settingsApply);
   assert.equal(writes.length, before + 1);
   assert.equal(saved().profile.fontFamily, georgia);
+  const note = doc.body.createDiv();
+  plugin.applyNoteProfile(note, "Notes/19/Test.md");
+  assert.equal(note.style.getPropertyValue("--osc-override-font-family"), georgia);
   assert.equal(saved().name, "Renamed");
   assert.equal(tab.hasDirtyDrafts(), false);
   await click(".osc-override-toolbar button");
@@ -651,4 +702,193 @@ test("matched PDF export uses the override on the scope and its typography probe
   child.onunload();
   assert.equal(scope.className, "native");
   assert.equal(scope.getAttribute("style"), null);
+});
+
+const footer = ".osc-qb-footer";
+const apply = footer + " .mod-cta";
+const revert = footer + " button:first-child";
+const fieldInput = field => '[data-field="' + field + '"] input';
+function typeValue({ get, window }, field, value) {
+  const input = get(fieldInput(field));
+  input.focus();
+  input.value = value;
+  input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  return input;
+}
+function checkFooter({ get }, dirty) {
+  const buttons = [...get(footer).querySelectorAll("button")];
+  assert.deepEqual(buttons.map(button => [button.textContent, button.disabled]),
+    [["Revert", !dirty], ["Apply", !dirty]]);
+}
+
+for (const panel of ["text", "headings", "img"]) {
+  test(panel + " starts clean and discards only pending edits on dismissal", async t => {
+    const ui = await setup(t);
+    const { click, get, doc, window, writes } = ui;
+    const count = writes.length, messages = notices.length;
+    for (const escape of [true, false]) {
+      await click(".osc-qb-" + panel);
+      checkFooter(ui, false);
+      const field = { text: "fontFamily", headings: "allFontFamily", img: "imageWidth" }[panel];
+      const el = typeValue(ui, field, panel === "img" ? "60%" : "Palatino");
+      el.blur();
+      checkFooter(ui, true);
+      if (escape) doc.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }));
+      else doc.body.click();
+      await tick();
+      assert.equal(get(".osc-qb-popover"), null);
+      assert.equal(writes.length, count);
+      assert.equal(notices.length, messages + Number(!escape));
+    }
+    assert.equal(notices.at(-1), "Unapplied style changes were discarded.");
+  });
+}
+
+test("font suggestions, fallback stacks, native override and Enter share one commit path", async t => {
+  const ui = await setup(t);
+  const { get, click, writes, window, plugin } = ui;
+  await click(".osc-qb-text");
+  const box = get(".osc-qb-popover");
+  assert.ok(get("#osc-font-suggestions option"));
+  for (const [raw, expected] of [
+    ["Avenir Next", "Avenir Next, Arial, sans-serif"], ["Georgia, serif", georgia],
+    ["'Linux Libertine'", "'Linux Libertine', Georgia, serif"],
+    ["JetBrains Mono, monospace", "JetBrains Mono, Menlo, monospace"],
+    ["Custom, Arial, sans-serif", "Custom, Arial, sans-serif"], ["InHerit", "inherit"]
+  ]) {
+    const count = writes.length;
+    const previous = plugin.settings.overrides.at(-1).profile.fontFamily;
+    const el = typeValue(ui, "fontFamily", raw);
+    assert.equal(el.list.id, "osc-font-suggestions");
+    assert.ok(el.matches(".is-custom"));
+    checkFooter(ui, true);
+    assert.equal(writes.length, count);
+    assert.equal(plugin.settings.overrides.at(-1).profile.fontFamily, previous);
+    if (raw === "Avenir Next") el.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter" }));
+    else await click(apply);
+    await tick();
+    assert.equal(writes.length, count + 1);
+    assert.equal(writes.at(-1).overrides.at(-1).profile.fontFamily, expected);
+    assert.equal(el.value, expected);
+    assert.equal(el.matches(".is-custom"), expected !== georgia);
+    assert.equal(get(".osc-qb-popover"), box);
+    checkFooter(ui, false);
+  }
+});
+
+test("Revert restores custom values, color and chips without writing", async t => {
+  const ui = await setup(t);
+  const { chip, click, get, writes } = ui;
+  await click(".osc-qb-text");
+  typeValue(ui, "fontFamily", "Palatino");
+  typeValue(ui, "textColor", "#123456");
+  await chip("textWeight", "500");
+  await click(apply);
+  const count = writes.length;
+  await chip("fontFamily", "System");
+  await chip("textColor", "Clear");
+  typeValue(ui, "backgroundColor", "#ff9933");
+  await chip("textWeight", "400");
+  await click(revert);
+  checkFooter(ui, false);
+  assert.equal(get(fieldInput("fontFamily")).value, "Palatino, Georgia, serif");
+  assert.equal(get(fieldInput("textColor")).value, "#123456");
+  assert.ok(get('[data-field="backgroundColor"] button').disabled);
+  assert.equal(get('[data-field="textWeight"] [aria-pressed=true]').textContent, "500");
+  assert.equal(writes.length, count);
+});
+
+test("heading drafts span levels, nudge unsaved sizes and revert together", async t => {
+  const ui = await setup(t);
+  const { click, chip, get, writes, doc } = ui;
+  await click(".osc-qb-headings");
+  const count = writes.length;
+  const dots = () => [...doc.querySelectorAll('[data-field="level"] .osc-qb-active')].map(el => el.textContent);
+  for (const action of [revert, apply]) {
+    await chip("level", "H1");
+    typeValue(ui, "h1FontFamily", "Avenir Next");
+    await chip("level", "H2");
+    typeValue(ui, "h2Size", "23px");
+    assert.deepEqual(dots(), ["All", "H1", "H2"]);
+    await chip("level", "All");
+    await chip("allSize", "+2px");
+    await chip("level", "H2");
+    assert.equal(get(fieldInput("h2Size")).value, "25px");
+    await chip("level", "H1");
+    assert.equal(get(fieldInput("h1FontFamily")).value, "Avenir Next");
+    assert.equal(writes.length, count);
+    await click(action);
+    checkFooter(ui, false);
+    if (action === revert) {
+      assert.deepEqual(dots(), []);
+      assert.equal(get(fieldInput("h1FontFamily")).value, "");
+      assert.equal(writes.length, count);
+    }
+  }
+  assert.equal(writes.length, count + 1);
+  const profile = writes.at(-1).overrides.at(-1).profile;
+  assert.equal(profile.h1FontFamily, "Avenir Next, Arial, sans-serif");
+  assert.equal(profile.h2Size, "25px");
+  assert.ok(profile.h6Size);
+});
+
+test("invalid input remains editable and blocks the entire panel until fixed or reverted", async t => {
+  const ui = await setup(t);
+  const { click, chip, get, writes, plugin } = ui;
+  const count = writes.length;
+  for (const [panel, field, bad] of [
+    ["text", "fontFamily", ["'Broken", "Bad; color:red", "Bad{}", "A,,B"]],
+    ["img", "imageWidth", ["url(bad)", "-5px"]],
+    ["headings", "titleSize", ["oops", "1px;"]]
+  ]) {
+    await click(".osc-qb-" + panel);
+    if (panel === "headings") await chip("level", "Title");
+    if (panel === "img") await chip("imageAlignment", "Right");
+    for (const raw of bad) {
+      const el = typeValue(ui, field, raw);
+      assert.equal(get(".osc-qb-error").textContent, "");
+      await click(apply);
+      assert.ok(get(".osc-qb-error").textContent);
+      assert.equal(el.value, raw);
+      assert.equal(plugin.settings.overrides.length, 1);
+      checkFooter(ui, true);
+    }
+    await click(revert);
+    assert.equal(get(".osc-qb-error").textContent, "");
+    checkFooter(ui, false);
+  }
+  assert.equal(writes.length, count);
+});
+
+test("Img keeps a guarded or failed draft available for a single retry", async t => {
+  const ui = await setup(t);
+  const { plugin, writes, click, chip, get } = ui;
+  const count = writes.length;
+  await click(".osc-qb-img");
+  const width = typeValue(ui, "imageWidth", "65%");
+  assert.ok(width.matches(".is-custom"));
+  await chip("imageAlignment", "Center");
+  await chip("imageRespectExplicitSize", "On");
+  plugin.settingTab.blockIfDirty = action => action === "change overrides";
+  await click(apply);
+  assert.match(get(".osc-qb-error").textContent, /Settings/);
+  plugin.settingTab.blockIfDirty = () => false;
+  const save = plugin.saveData;
+  plugin.saveData = async () => { throw new Error("write failed"); };
+  await click(apply);
+  assert.match(get(".osc-qb-error").textContent, /save/);
+  assert.equal(plugin.settings.overrides.length, 1);
+  assert.equal(writes.length, count);
+  assert.equal(width.value, "65%");
+  checkFooter(ui, true);
+  plugin.saveData = save;
+  get(apply).click();
+  get(apply).click();
+  await tick();
+  checkFooter(ui, false);
+  assert.equal(writes.length, count + 1);
+  const profile = writes.at(-1).overrides.at(-1).profile;
+  assert.equal(profile.imageWidth, "65%");
+  assert.equal(profile.imageAlignment, "center");
+  assert.equal(profile.imageRespectExplicitSize, "on");
 });

@@ -1,3 +1,9 @@
+# Style Controller 0.1.43
+
+- Draft Text, Headings and Img changes with a sticky **Revert** and **Apply** footer. Apply multiple heading levels together and keep the panel open to see the result.
+- Quick Bar adds fallbacks to short font stacks, suggests fonts as you type and flags invalid values inline. Custom values have an accent border and heading sizes use two even rows.
+- Escape discards pending changes. Clicking outside also discards them and shows a notice.
+
 # Style Controller 0.1.42
 
 - Set a native body font per file or folder while keeping global typography in Obsidian Appearance.

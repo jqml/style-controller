@@ -1,6 +1,6 @@
 # Style Controller
 
-Latest release: **0.1.42**. See [release notes](RELEASE_NOTES.md) for the changes since 0.1.41.
+Latest release: **0.1.43**. See [release notes](RELEASE_NOTES.md) for the changes since 0.1.42.
 
 Style Controller is an Obsidian plugin for managing reusable style profiles, path overrides, and visual settings through a native settings interface. It applies profile values as CSS custom properties consumed by the plugin's static stylesheet; it does not edit theme files, snippets, or notes.
 
@@ -12,8 +12,10 @@ In **Interface**, enable **Show per-file quick bar** and choose **Apply** to sho
 
 - Choose **File** for this note or switch to **Folder** for its parent and descendants. Vault-root notes use File scope. Dots indicate enabled overrides and modules.
 - **Text** sets the body font, weight and colors. **Headings** edits the title or individual levels. **All** changes H1–H6 fonts and adjusts sizes in 2px steps. **Img** controls width, alignment and explicit sizes.
+- In **Text**, **Headings** and **Img**, choose presets or type custom values. **Apply** (or Enter in a text field) saves the whole panel, including edits across heading levels, and keeps it open. **Revert** restores the last saved values. Escape or clicking outside discards pending edits.
+- Type a font name such as `Avenir Next` or a pair such as `Georgia, serif` and Quick Bar adds fallbacks. An accent border marks custom values. In **Text**, type `inherit` to use the native font even when a folder sets one.
 - **Rules** lists every override, highlights matches and lets you toggle, open, edit or delete rules. View and PDF options remain in Settings.
-- Choose **Inherit** or **Clear** to remove one value. **↺** deletes the entire override for the selected scope, including fields set in Settings. Other matching overrides still apply in their existing order. Edits save immediately to plugin data and leave note text untouched.
+- Choose **Inherit** or **Clear** to remove one value. **↺** deletes the entire override for the selected scope, including fields set in Settings. Other matching overrides still apply in their existing order. Reset takes effect immediately. Note text stays untouched.
 - **Toggle per-file style quick bar** toggles the organizer while hosted. **Open per-file style controls** opens Text even when the bar is hidden. **Open style overrides overview** opens Rules. Escape closes the panel.
 
 ## Safety warning
