@@ -1,19 +1,20 @@
 # Style Controller
 
-Latest release: **0.1.41**. See [release notes](RELEASE_NOTES.md) for the changes since 0.1.40.
+Latest release: **0.1.42**. See [release notes](RELEASE_NOTES.md) for the changes since 0.1.41.
 
 Style Controller is an Obsidian plugin for managing reusable style profiles, path overrides, and visual settings through a native settings interface. It applies profile values as CSS custom properties consumed by the plugin's static stylesheet; it does not edit theme files, snippets, or notes.
 
-Obsidian Appearance owns the base text font family and font size. Style Controller preserves legacy stored values for compatibility but no longer applies or exposes those overlapping controls. Its Line height control uses an explicit numeric value and unit, including a unitless ratio option.
+Obsidian Appearance controls the global body font and size. Style Controller preserves legacy global values without applying them. An enabled **Base text** override can set a local font stack through Obsidian’s native `--font-text`. Leave the stack blank to inherit earlier rules, or type `inherit` in Settings to return to Appearance.
 
 ## Per-file quick bar
 
 In **Interface**, enable **Show per-file quick bar** and choose **Apply** to show a slim row above Editing and Reading views. The standalone row starts hidden. With Bar Organizer enabled, its Style section takes over automatically and follows the organizer’s visibility and placement. Disabling the section restores the standalone preference.
 
 - Choose **File** for this note or switch to **Folder** for its parent and descendants. Vault-root notes use File scope. Dots indicate enabled overrides and modules.
-- **Img** controls width, alignment and explicit sizes. **View** controls Reading layout, extra blank lines, PDF matching and line height. **Style** controls colors and weights.
+- **Text** sets the body font, weight and colors. **Headings** edits the title or individual levels. **All** changes H1–H6 fonts and adjusts sizes in 2px steps. **Img** controls width, alignment and explicit sizes.
+- **Rules** lists every override, highlights matches and lets you toggle, open, edit or delete rules. View and PDF options remain in Settings.
 - Choose **Inherit** or **Clear** to remove one value. **↺** deletes the entire override for the selected scope, including fields set in Settings. Other matching overrides still apply in their existing order. Edits save immediately to plugin data and leave note text untouched.
-- **Toggle per-file style quick bar** toggles the organizer while hosted. **Open per-file style controls** opens Style even when the bar is hidden. Escape closes the panel.
+- **Toggle per-file style quick bar** toggles the organizer while hosted. **Open per-file style controls** opens Text even when the bar is hidden. **Open style overrides overview** opens Rules. Escape closes the panel.
 
 ## Safety warning
 
@@ -38,6 +39,8 @@ The Default profile keeps native Obsidian styling. Each code background uses one
 
 ## Path overrides
 
+Filter cards by name, path or type. Expand a card to edit its target and switch module tabs. Dots mark enabled modules. Apply and Revert cover the entire rule across tabs.
+
 Overrides can match folders, files, or paths containing specific text. Matching paths receive only the modules enabled for that override. Override ordering is preserved, and later matching overrides can layer additional non-blank profile values.
 
 ## Supported visual fields
@@ -48,7 +51,7 @@ Style Controller includes controls for base text, headings, links, tables, inlin
 
 Each major settings section has one **Apply** button and one **Revert** button. Editing a control changes only that section's draft and preview; persisted settings, Markdown views, and other sections remain unchanged until **Apply** is selected. The section shows **Unsaved changes** while its draft differs from the last applied value.
 
-**Apply** validates and saves only that section atomically, makes the saved values the new Revert baseline, updates relevant views, and shows a success notice. **Revert** restores the last successfully applied section values. Dirty sections must be applied or reverted before navigating to another settings section, applying a stored configuration, changing override structure, or leaving the settings tab. Path overrides use the same card-level draft transaction so their match settings, module switches, profile values, and file-explorer values stay isolated.
+**Apply** validates and saves only that section atomically, makes the saved values the new Revert baseline, updates relevant views, and updates the saved status. **Revert** restores the last successfully applied section values. Dirty sections must be applied or reverted before navigating to another settings section, applying a stored configuration, changing override structure, or leaving the settings tab. Path overrides use the same card-level draft transaction so their match settings, module switches, profile values, and file-explorer values stay isolated.
 
 ## Image controls
 

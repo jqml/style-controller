@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { QuickBar } from "./quick-bar";
+import { QuickBar, overrideSummary } from "./quick-bar";
 import {
   Plugin,
   PluginSettingTab,
@@ -415,7 +415,7 @@ const HEADING_SPACE_ABOVE_FIELDS = Array.from({ length: 6 }, (_, index) => {
   ];
 }).flat();
 PROFILE_GROUP_FIELDS.headings.push(...HEADING_SPACE_ABOVE_FIELDS);
-PROFILE_GROUP_FIELDS.baseText.push("lineHeightValue", "lineHeightUnit");
+PROFILE_GROUP_FIELDS.baseText.push("fontFamily", "lineHeightValue", "lineHeightUnit");
 PROFILE_GROUP_FIELDS.tablesCodeQuotes.push(
   "codeBackgroundCustomEnabled",
   "codeBackgroundCustomValue",
@@ -612,6 +612,10 @@ function validateOverrideSection(override) {
   const errors = [];
   if (!hasActiveValue(override.name)) errors.push("override name is required");
   if (!hasActiveValue(override.pattern)) errors.push("path pattern is required");
+  const font = override.profile?.fontFamily;
+  if (override.modules?.baseText && hasActiveValue(font) && String(font).trim().toLowerCase() !== "inherit" && !validateFont(font).valid) {
+    errors.push("fontFamily must be a valid font family");
+  }
   errors.push(...validateProfileSection(override.profile || {}, Object.keys(STYLE_FIELD_REGISTRY)));
   errors.push(...validateFileExplorerSection(override.fileExplorer || {}));
   return errors;
@@ -919,6 +923,7 @@ const COLOR_FIELDS = new Set([
   "calloutMultiColumnBorderColor"
 ]);
 const FONT_FIELDS = new Set([
+  "fontFamily",
   ...Object.entries(STYLE_FIELD_REGISTRY)
     .filter(([, meta]) => meta.type === "font")
     .map(([key]) => key),
@@ -1017,7 +1022,7 @@ export default class StyleControllerPlugin extends Plugin {
     this.addSettingTab(this.settingTab);
     this.quickBar = new QuickBar(this, {
       normalizePathText, matchesOverride, normalizeOverride, validateOverrideSection,
-      normalizeCssSizeText, normalizeHexColor, isValidLineHeightValue,
+      normalizeCssSizeText, normalizeHexColor, validateFont,
       defaults: DEFAULT_OVERRIDE_MODULES, fields: PROFILE_GROUP_FIELDS
     });
     this.quickBar.start();
@@ -1177,6 +1182,7 @@ export default class StyleControllerPlugin extends Plugin {
     const match = this.getProfileForPath(path);
     container.classList.add(STYLE_SCOPE_CLASS);
     container.setAttribute("data-osc-profile", match.name);
+    applyOverrideFont(container, match.overrideFontFamily);
     applyProfileCssVariables(container, match.profile);
     applyProfileStateClasses(container, match.profile);
     applyCalloutCssVariables(container, this.settings.callouts);
@@ -1230,6 +1236,7 @@ export default class StyleControllerPlugin extends Plugin {
       const profile = { ...match.profile, paragraphSpacing: "document", preserveExtraBlankLines: match.profile.preserveExtraBlankLines || "on" };
       scope.classList.add(STYLE_SCOPE_CLASS, "osc-pdf-export");
       scope.setAttribute("data-osc-profile", match.name);
+      applyOverrideFont(scope, match.overrideFontFamily);
       applyProfileCssVariables(scope, profile);
       applyProfileStateClasses(scope, profile);
       applyCalloutCssVariables(scope, this.settings.callouts);
@@ -1239,6 +1246,7 @@ export default class StyleControllerPlugin extends Plugin {
       doc.body.classList.add(main.body.classList.contains("theme-dark") ? "theme-dark" : "theme-light");
       const reference = main.createElement("div");
       reference.className = STYLE_SCOPE_CLASS;
+      applyOverrideFont(reference, match.overrideFontFamily);
       applyProfileCssVariables(reference, profile);
       applyProfileStateClasses(reference, profile);
       main.body.append(reference);
@@ -1479,17 +1487,36 @@ export default class StyleControllerPlugin extends Plugin {
     return this.getMarkdownViews().map((view) => view.containerEl);
   }
 
+  openOverrideInSettings(overrideId?: string) {
+    const tab = this.settingTab;
+    if (this.settings.activeSettingsTab !== "overrides" && tab.blockIfDirty("open Overrides")) return;
+    this.settings.activeSettingsTab = "overrides";
+    tab.overrideFilter = "";
+    if (overrideId) tab.expandedOverrides.add(overrideId);
+    this.app.setting.open();
+    this.app.setting.openTabById("style-controller");
+    if (tab.containerEl) {
+      tab.display();
+      tab.scrollToOverride(overrideId);
+    }
+  }
+
   getProfileForPath(path) {
     let profile = { ...DEFAULT_PROFILE, ...this.settings.global };
     let name = "global";
+    let overrideFontFamily = "";
 
     for (const override of this.settings.overrides) {
       if (!override.enabled || !matchesOverride(path, override)) continue;
+      if (override.modules?.baseText === true) {
+        const font = cssValue(override.profile.fontFamily);
+        overrideFontFamily = font.toLowerCase() === "inherit" ? "" : cssFontValue(font) || overrideFontFamily;
+      }
       profile = { ...profile, ...compactProfile(override.profile, override.modules) };
       name = override.name || override.pattern || override.type;
     }
 
-    return { profile, name };
+    return { profile, name, overrideFontFamily };
   }
 };
 
@@ -2727,7 +2754,14 @@ function applyFileExplorerIndentGuide(folderTitle, style) {
   folder.toggleClass(FILE_EXPLORER_FIELD_ACTIVE_CLASSES.indentLineColor, !!color);
 }
 
+function applyOverrideFont(container, font = "") {
+  if (font) container.classList.add("style-controller-override-font-family-active");
+  else container.classList.remove("style-controller-override-font-family-active");
+  setCssVariable(container, "--osc-override-font-family", font);
+}
+
 function clearNoteStyleScope(container) {
+  applyOverrideFont(container);
   cleanScopeClasses(container);
   container.classList.remove(
     STYLE_SCOPE_CLASS,
@@ -2852,7 +2886,7 @@ function validateStyleFieldRegistry() {
       warnings.push(`${key} has an inline-code selector in the registry`);
     }
   });
-  ["fontFamily", "textSize", "textWeight", "lineHeight", "textColor", "backgroundColor"].forEach((key) => {
+  ["textWeight", "lineHeight", "textColor", "backgroundColor"].forEach((key) => {
     const meta = STYLE_FIELD_REGISTRY[key];
     if (!meta?.blankAllowed || !meta?.emitsCss) warnings.push(`${key} does not follow blank/default CSS emission rules`);
   });
@@ -3540,7 +3574,7 @@ function ensureFontDatalist() {
 
 function validateFont(value, options = {}) {
   const font = String(value || "").trim();
-  if (!font || font === "inherit") {
+  if (!font || font.toLowerCase() === "inherit") {
     return { valid: true, label: "Off", title: "Uses the default inherited font." };
   }
 
@@ -3631,7 +3665,7 @@ function normalizeNativeFontFamilyStack(value) {
 }
 
 function isFontAvailable(fontName) {
-  if (!fontName) return false;
+  if (!fontName || typeof document === "undefined") return false;
   if (!isFontAvailable.cache) isFontAvailable.cache = new Map();
   if (isFontAvailable.cache.has(fontName)) return isFontAvailable.cache.get(fontName);
 
@@ -3870,6 +3904,9 @@ class StyleControllerSettingTab extends PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
+    this.expandedOverrides = new Set<string>();
+    this.overrideTabs = new Map<string, string>();
+    this.overrideFilter = "";
     this.drafts = new SectionDraftManager();
     this.scrollTextFields = [];
     this.pathSuggests = [];
@@ -4507,45 +4544,94 @@ class StyleControllerSettingTab extends PluginSettingTab {
       });
   }
 
+  scrollToOverride(id) {
+    if (!id) return;
+    const card = Array.from(this.pageEl.querySelectorAll(".osc-override-card"))
+      .find(element => element.dataset.oscDraft === `override:${id}`);
+    card?.scrollIntoView?.({ block: "start" });
+  }
+
   renderOverridesSection(containerEl, fileExplorerOnly) {
     containerEl.createEl("div", { text: fileExplorerOnly ? "File Explorer Overrides" : "Overrides", cls: "osc-section-heading" });
-    new Setting(containerEl)
-      .setName("Add override")
-      .setDesc(fileExplorerOnly ? "Create a folder/file sidebar style override." : "Create a folder, file, or path-contains note style override.")
-      .addButton((button) => button
-        .setButtonText("Add")
-        .setCta()
-        .onClick(() => void this.runSettingsAction(button.buttonEl, async () => {
-          if (this.blockIfDirty("add an override")) return;
-          this.plugin.settings.overrides.push(normalizeOverride({
-            id: String(Date.now()),
-            name: "New override",
-            type: "folder",
-            pattern: "",
-            enabled: true,
-            modules: fileExplorerOnly ? { fileExplorer: true } : {},
-            profile: {}
-          }));
-          await this.plugin.saveSettings();
-          this.refreshPreservingScroll();
-        })));
-
-    this.plugin.settings.overrides.forEach((override, index) => {
-      this.renderOverride(containerEl, override, index, fileExplorerOnly);
+    const toolbar = containerEl.createDiv({ cls: "osc-override-toolbar" });
+    const input = toolbar.createEl("input", { cls: "osc-override-filter" });
+    input.type = "search";
+    input.placeholder = "Filter rules by name or path…";
+    input.setAttribute("aria-label", "Filter rules by name, path or type");
+    input.value = this.overrideFilter;
+    const count = toolbar.createSpan({ cls: "osc-rule-badge" });
+    const add = toolbar.createEl("button", { text: "Add", cls: "mod-cta" });
+    add.setAttribute("aria-label", "Add override");
+    add.onclick = () => void this.runSettingsAction(add, async () => {
+      if (this.blockIfDirty("add an override")) return;
+      const override = normalizeOverride({
+        name: "New override", type: "folder", pattern: "", enabled: true,
+        modules: fileExplorerOnly ? { fileExplorer: true } : {}, profile: {}
+      });
+      this.plugin.settings.overrides.push(override);
+      await this.plugin.saveSettings();
+      this.overrideFilter = "";
+      this.expandedOverrides.add(override.id);
+      this.refreshPreservingScroll();
+      this.scrollToOverride(override.id);
     });
+
+    const cards = this.plugin.settings.overrides.map((override, index) => ({
+      override, card: this.renderOverride(containerEl, override, index, fileExplorerOnly)
+    }));
+    const filter = () => {
+      this.overrideFilter = input.value;
+      const query = input.value.trim().toLowerCase();
+      let shown = 0;
+      for (const { override, card } of cards) {
+        const context = this.drafts.entries.get(card.dataset.oscDraft);
+        const item = context?.dirty ? context.value : override;
+        card.hidden = !context?.dirty && ![item.name, item.pattern, item.type]
+          .some(value => value.toLowerCase().includes(query));
+        if (!card.hidden) shown++;
+      }
+      count.setText(query ? `${shown} / ${cards.length} shown` : `${shown} rule${shown === 1 ? "" : "s"}`);
+    };
+    input.oninput = filter;
+    filter();
   }
 
   renderOverride(parent, override, index, fileExplorerOnly = false) {
-    const context = this.getOverrideContext(override);
-    const draft = context.value;
+    const { id } = override;
+    const key = `override:${id}`;
+    const expanded = this.expandedOverrides.has(id) || this.drafts.entries.get(key)?.dirty === true;
+    const context = expanded ? this.getOverrideContext(override) : null;
+    const draft = context?.value || override;
     const card = parent.createDiv({ cls: `osc-override-card${draft.enabled ? "" : " is-disabled"}` });
-    card.dataset.oscDraft = context.key;
-    this.renderSectionActions(card, context, () => context.value.name || "Override");
-    const header = card.createDiv({ cls: "osc-override-card-header" });
-    new Setting(header).setName(draft.name || `Override ${index + 1}`).setHeading();
+    card.dataset.oscDraft = key;
+    const header = card.createDiv({ cls: "osc-override-summary" });
+    const toggle = header.createEl("button", { cls: "osc-override-expand" });
+    toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.createSpan({ text: expanded ? "▾" : "▸" });
+    toggle.createSpan({ text: draft.name || `Override ${index + 1}`, cls: "osc-rule-name" });
+    toggle.createSpan({ text: draft.type === "path-contains" ? "Path" : draft.type === "folder" ? "Folder" : "File", cls: "osc-rule-badge" });
+    const path = toggle.createSpan({ text: draft.pattern || "No path set", cls: "osc-rule-path" });
+    path.title = draft.pattern;
+    const chips = toggle.createSpan({ cls: "osc-rule-chips" });
+    for (const text of overrideSummary(draft).slice(0, 4)) chips.createSpan({ text, cls: "osc-rule-badge" });
+    if (!draft.enabled) toggle.createSpan({ text: "Off", cls: "osc-rule-badge" });
+    toggle.onclick = () => {
+      if (context?.dirty || context?.applying) {
+        new Notice("Apply or Revert unsaved changes before collapsing this rule.");
+        return;
+      }
+      if (expanded) {
+        this.expandedOverrides.delete(id);
+        this.drafts.remove(key);
+      } else this.expandedOverrides.add(id);
+      this.refreshPreservingScroll();
+    };
     this.renderOverrideActions(header, index);
-
-    new Setting(card)
+    if (!expanded) return card;
+    this.expandedOverrides.add(id);
+    this.renderSectionActions(card, context, () => context.value.name || "Override");
+    const metadata = card.createDiv({ cls: "osc-override-metadata" });
+    new Setting(metadata)
       .setName("Enabled")
       .addToggle((toggle) => toggle
         .setValue(draft.enabled)
@@ -4555,19 +4641,19 @@ class StyleControllerSettingTab extends PluginSettingTab {
           this.refreshPreservingScroll();
         }));
 
-    new Setting(card)
+    new Setting(metadata)
       .setName("Name")
       .addText((text) => {
         text.setPlaceholder("Projects style")
           .setValue(draft.name)
           .onChange((value) => {
-          draft.name = value;
-          this.noteDraftMutation(draft);
+            draft.name = value;
+            this.noteDraftMutation(draft);
           });
         this.addScrollableTextField(text.inputEl, "Projects style");
       });
 
-    new Setting(card)
+    new Setting(metadata)
       .setName("Match type")
       .addDropdown((dropdown) => {
         dropdown
@@ -4581,21 +4667,36 @@ class StyleControllerSettingTab extends PluginSettingTab {
           });
       });
 
-    this.renderOverridePathSetting(card, draft);
+    this.renderOverridePathSetting(metadata, draft);
 
     if (fileExplorerOnly) {
       this.renderOverrideModuleToggle(card, draft, "fileExplorer", "Enable file explorer styling");
       if (draft.modules.fileExplorer) this.renderFileExplorerOverride(card, draft.fileExplorer, draft);
-    } else {
+      return card;
+    }
+
+    const modules = [
+      ["baseText", "Base text"], ["headings", "Headings"], ["images", "Images"],
+      ["boldItalic", "Bold & italic"], ["links", "Links"], ["tablesCodeQuotes", "Tables & code"],
+      ["advancedCss", "Advanced"]
+    ];
+    const selected = this.overrideTabs.get(id) || modules.find(([key]) => draft.modules[key])?.[0] || "baseText";
+    this.overrideTabs.set(id, selected);
+    const nav = card.createDiv({ cls: "osc-override-subnav" });
+    for (const [key, label] of modules) {
+      const button = nav.createEl("button", { text: label });
+      button.dataset.module = key;
+      button.setAttribute("aria-pressed", String(key === selected));
+      button.toggleClass("is-enabled", draft.modules[key] === true);
+      button.onclick = () => {
+        this.overrideTabs.set(id, key);
+        this.refreshPreservingScroll();
+      };
+    }
+    if (selected === "baseText") {
       this.renderOverrideModuleToggle(card, draft, "baseText", "Base text");
       if (draft.modules.baseText) this.renderSettingGroup(card, "Base text", draft.profile, [
-        ["fontFamily", "Font family", "Inter, Arial, sans-serif"],
-        ["textSize", "Text size", "16"],
-        ["textWeight", "Text weight", "400"],
-        ["lineHeight", "Line height", "1.65"],
-        ["textColor", "Text color", "Default"],
-        ["backgroundColor", "Note background", "Default"],
-        ["accentColor", "Accent color", "#4f8cff"]
+        ["fontFamily", "Font family", "Inter, Arial, sans-serif"]
       ]);
 
       if (draft.modules.baseText) {
@@ -4603,7 +4704,7 @@ class StyleControllerSettingTab extends PluginSettingTab {
         viewsExport.addClass("osc-views-export");
         this.renderViewsExportControls(viewsExport, draft.profile);
       }
-
+    } else if (selected === "boldItalic") {
       this.renderOverrideModuleToggle(card, draft, "boldItalic", "Bold and italic");
       if (draft.modules.boldItalic) this.renderSettingGroup(card, "Bold and italic", draft.profile, [
         ["boldFontFamily", "Bold font", "Inter, Arial, sans-serif"],
@@ -4616,7 +4717,7 @@ class StyleControllerSettingTab extends PluginSettingTab {
         ["italicWeight", "Italic weight", "inherit"],
         ["italicColor", "Italic color", "Default"]
       ]);
-
+    } else if (selected === "links") {
       this.renderOverrideModuleToggle(card, draft, "links", "Links");
       if (draft.modules.links) this.renderSettingGroup(card, "Links", draft.profile, [
         ["linkColor", "Link", "#00ff33"],
@@ -4624,10 +4725,10 @@ class StyleControllerSettingTab extends PluginSettingTab {
         ["internalLinkColor", "Internal", "#6eb47c"],
         ["externalLinkColor", "External", "#66d9ef"]
       ]);
-
+    } else if (selected === "headings") {
       this.renderOverrideModuleToggle(card, draft, "headings", "Headings and title");
       if (draft.modules.headings) this.renderHeadingGroup(card, draft.profile);
-
+    } else if (selected === "tablesCodeQuotes") {
       this.renderOverrideModuleToggle(card, draft, "tablesCodeQuotes", "Tables, code, quotes");
       if (draft.modules.tablesCodeQuotes) this.renderSettingGroup(card, "Tables, code, quotes", draft.profile, [
         ["tableHeaderBackground", "Table header bg", "#1f2937"],
@@ -4643,10 +4744,10 @@ class StyleControllerSettingTab extends PluginSettingTab {
         ["blockquoteBorderColor", "Quote border", "#4f8cff"],
         ["blockquoteBackground", "Quote bg", "#111827"]
       ]);
-
+    } else if (selected === "images") {
       this.renderOverrideModuleToggle(card, draft, "images", "Images");
       if (draft.modules.images) this.renderImageGroup(card, draft.profile, null, true);
-
+    } else if (selected === "advancedCss") {
       this.renderOverrideModuleToggle(card, draft, "advancedCss", "Advanced CSS");
       if (draft.modules.advancedCss) {
         const advanced = this.renderCollapsibleGroup(card, "Advanced CSS");
@@ -4655,7 +4756,7 @@ class StyleControllerSettingTab extends PluginSettingTab {
           .setDesc("Arbitrary CSS injection is unavailable in the Community version. Existing stored custom CSS is preserved but not applied.");
       }
     }
-
+    return card;
   }
 
   renderOverrideActions(parent, index, compact = false) {
@@ -4664,7 +4765,7 @@ class StyleControllerSettingTab extends PluginSettingTab {
     new Setting(parent)
       .setClass("osc-override-actions")
       .addButton((button) => button
-        .setButtonText(compact ? "Up" : "Move up")
+        .setButtonText(compact ? "Up" : "↑")
         .setDisabled(index === 0)
         .onClick(() => void this.runSettingsAction(button.buttonEl, async () => {
           if (this.blockIfDirty("reorder or delete an override")) return;
@@ -4676,7 +4777,7 @@ class StyleControllerSettingTab extends PluginSettingTab {
           this.refreshPreservingScroll();
         })))
       .addButton((button) => button
-        .setButtonText(compact ? "Down" : "Move down")
+        .setButtonText(compact ? "Down" : "↓")
         .setDisabled(index === this.plugin.settings.overrides.length - 1)
         .onClick(() => void this.runSettingsAction(button.buttonEl, async () => {
           if (this.blockIfDirty("reorder or delete an override")) return;
@@ -4688,7 +4789,7 @@ class StyleControllerSettingTab extends PluginSettingTab {
           this.refreshPreservingScroll();
         })))
       .addButton((button) => button
-        .setButtonText("Delete")
+        .setButtonText(compact ? "Delete" : "🗑")
         .setDestructive()
         .onClick(() => void this.runSettingsAction(button.buttonEl, async () => {
           if (this.blockIfDirty("reorder or delete an override")) return;
@@ -4696,10 +4797,19 @@ class StyleControllerSettingTab extends PluginSettingTab {
           if (position < 0) return;
           const override = this.plugin.settings.overrides[position];
           this.plugin.settings.overrides.splice(position, 1);
+          this.expandedOverrides.delete(id);
+          this.overrideTabs.delete(id);
           if (override) this.drafts.remove(`override:${override.id}`);
           await this.plugin.saveSettings();
           this.refreshPreservingScroll();
         })));
+    if (!compact) {
+      const labels = ["Move up", "Move down", "Delete"];
+      parent.querySelectorAll(".osc-override-actions button").forEach((button, i) => {
+        button.title = labels[i];
+        button.setAttribute("aria-label", labels[i]);
+      });
+    }
   }
 
   renderOverrideModuleToggle(parent, override, key, label) {
@@ -4817,15 +4927,7 @@ class StyleControllerSettingTab extends PluginSettingTab {
     const subsection = this.selectedSubsection("global");
     if (subsection === "baseText") {
       const baseTextContext = this.getProfileSectionContext("global:baseText", "Base text settings", target, PROFILE_SECTION_FIELDS.baseText);
-      this.renderSettingGroup(profileRoot, "Base text", baseTextContext.value, [
-        ["fontFamily", "Font family", "Inter, Arial, sans-serif"],
-        ["textSize", "Text size", "16"],
-        ["textWeight", "Text weight", "400"],
-        ["lineHeight", "Line height", "1.65"],
-        ["textColor", "Text color", "Default"],
-        ["backgroundColor", "Note background", "Default"],
-        ["accentColor", "Accent color", "#4f8cff"]
-      ], baseTextContext);
+      this.renderSettingGroup(profileRoot, "Base text", baseTextContext.value, [], baseTextContext);
     }
 
     if (subsection === "boldItalic") {
@@ -4910,6 +5012,7 @@ class StyleControllerSettingTab extends PluginSettingTab {
     renderPreview?.(content);
     this.renderSectionPreview(content, title, profile);
     if (title === "Base text") {
+      for (const field of fields) this.addTextSetting(content, profile, ...field);
       this.renderBaseTextControls(content, profile);
       return;
     }
@@ -5832,8 +5935,15 @@ class StyleControllerSettingTab extends PluginSettingTab {
   }
 
   updateBasePreview(profile, root = this.containerEl) {
+    const draft = this.drafts?.objectEntries.get(profile)?.value;
     root.querySelectorAll(".osc-base-preview, .osc-emphasis-preview")
-      .forEach((preview) => applyProfileToPreview(preview, profile));
+      .forEach((preview) => {
+        applyProfileToPreview(preview, profile);
+        if (draft?.modules?.baseText) {
+          const font = cssFontValue(profile.fontFamily);
+          applyOverrideFont(preview, font.toLowerCase() === "inherit" ? "" : font);
+        }
+      });
   }
 
   updateLinksPreview(profile, root = this.containerEl) {

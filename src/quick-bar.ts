@@ -2,15 +2,18 @@ import { MarkdownView, Notice, type App, type Events, type EventRef, type Plugin
 
 const id = "style-controller";
 type Scope = "file" | "folder";
-type Panel = "Img" | "View" | "Style";
-type Group = "images" | "baseText" | "boldItalic";
+type Panel = "Img" | "Text" | "Headings" | "Rules";
+type Group = "images" | "baseText" | "headings";
 type Target = { type: Scope; pattern: string; name: string };
 type Override = {
   id: string; name: string; type: string; pattern: string; enabled: boolean;
   modules: Record<string, boolean>; profile: Record<string, string>;
 };
 type Host = Plugin & {
-  settings: { interface: { quickBarVisible: boolean }; overrides: Override[] };
+  settingTab?: { blockIfDirty(action: string): boolean };
+  getProfileForPath(path: string): { profile: Record<string, string> };
+  openOverrideInSettings(overrideId?: string): void;
+  settings: { "global": Record<string, string>; interface: { quickBarVisible: boolean }; overrides: Override[] };
   getMarkdownViews(): MarkdownView[];
   saveSettings(): Promise<void>;
 };
@@ -21,7 +24,7 @@ interface Helpers {
   validateOverrideSection(item: Override): string[];
   normalizeCssSizeText(value: string): string;
   normalizeHexColor(value: string): string;
-  isValidLineHeightValue(value: string): boolean;
+  validateFont(value: string): { valid: boolean };
   defaults: Record<string, boolean>;
   fields: Record<Group, string[]>;
 }
@@ -41,7 +44,6 @@ interface Organizer {
 type AppExtras = App & {
   plugins?: { plugins?: Record<string, { api?: Organizer }> };
   commands?: { executeCommandById(command: string): void };
-  setting?: { open?(): void; openTabById?(tab: string): void };
 };
 
 function button(parent: HTMLElement, text: string, action: () => void, cls = "") {
@@ -50,6 +52,40 @@ function button(parent: HTMLElement, text: string, action: () => void, cls = "")
   el.onmousedown = event => event.preventDefault();
   el.onclick = action;
   return el;
+}
+
+const headings = ["h1", "h2", "h3", "h4", "h5", "h6"];
+const fonts = {
+  System: "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+  Georgia: "Georgia, 'Times New Roman', serif",
+  Times: "'Times New Roman', Times, serif",
+  Inter: "Inter, Arial, sans-serif",
+  Mono: "'SFMono-Regular', Menlo, monospace"
+};
+
+function customized(profile: Override["profile"], prefix: string) {
+  return Object.keys(profile).some(key => key.startsWith(prefix) && String(profile[key] ?? "").trim());
+}
+
+export function overrideSummary({ modules, profile }: Override): string[] {
+  const tags: string[] = [];
+  if (modules.images) tags.push(profile.imageWidth ? "Img " + profile.imageWidth : "Img");
+  if (modules.baseText) {
+    const font = profile.fontFamily?.split(",")[0].replace(/['"]/g, "").trim();
+    tags.push(font ? "Font " + font : "Text");
+  }
+  if (modules.headings) {
+    const levels = headings.filter(level => customized(profile, level));
+    if (levels.length === 6) tags.push("H1–H6");
+    else if (levels.length) tags.push(levels.map(level => level.toUpperCase()).join(", "));
+    if (customized(profile, "title")) tags.push(("Title " + (profile.titleSize || "")).trim());
+  }
+  if (modules.fileExplorer) tags.push("Sidebar");
+  if (modules.links) tags.push("Links");
+  if (modules.boldItalic) tags.push("Bold & italic");
+  if (modules.tablesCodeQuotes) tags.push("Tables & code");
+  if (modules.advancedCss) tags.push("CSS");
+  return tags;
 }
 
 export class QuickBar {
@@ -115,7 +151,14 @@ export class QuickBar {
       id: "open-quick-style-panel", name: "Open per-file style controls",
       callback: () => {
         const view = workspace.getActiveViewOfType(MarkdownView);
-        if (view?.file) this.open(view, "Style", view.contentEl);
+        if (view?.file) this.open(view, "Text", view.contentEl);
+      }
+    });
+    this.host.addCommand({
+      id: "open-quick-rules-overview", name: "Open style overrides overview",
+      callback: () => {
+        const view = workspace.getActiveViewOfType(MarkdownView);
+        if (view?.file) this.open(view, "Rules", view.contentEl);
       }
     });
     connect();
@@ -209,6 +252,7 @@ export class QuickBar {
   }
 
   private async reset(target: Target) {
+    if (this.host.settingTab?.blockIfDirty("change overrides")) return;
     const item = this.lookup(target);
     if (!item) return;
     this.host.settings.overrides = this.host.settings.overrides.filter(other => other !== item);
@@ -216,21 +260,23 @@ export class QuickBar {
     new Notice("Cleared style override for " + (item.name || target.name));
   }
 
-  private async edit(target: Target, group: Group, field: string, raw: string) {
+  private async edit(target: Target, group: Group, patch: Record<string, string>) {
+    if (this.host.settingTab?.blockIfDirty("change overrides")) return;
     const h = this.helpers;
-    const value = raw.trim();
-    const valid = field === "imageWidth" ? !value.startsWith("-") && h.normalizeCssSizeText(value)
-      : field === "lineHeight" ? h.isValidLineHeightValue(value)
-      : field.endsWith("Color") ? h.normalizeHexColor(value) : true;
-    if (value && !valid) {
-      new Notice("Invalid style value");
-      return;
+    for (const field of Object.keys(patch)) {
+      const value = patch[field].trim();
+      const normalized = field === "imageWidth" || (group === "headings" && field.endsWith("Size"))
+        ? !value.startsWith("-") && h.normalizeCssSizeText(value)
+        : field.endsWith("Color") ? h.normalizeHexColor(value)
+        : /fontFamily$/i.test(field) ? h.validateFont(value).valid && value : value;
+      if (value && !normalized) {
+        new Notice("Invalid style value");
+        return;
+      }
+      patch[field] = normalized || "";
     }
     const old = this.lookup(target);
-    if (!target.pattern || (!old && !value)) return;
-    const patch = field === "lineHeight"
-      ? { lineHeight: value, lineHeightValue: value, lineHeightUnit: value ? "unitless" : "" }
-      : { [field]: typeof valid === "string" ? valid : value };
+    if (!target.pattern || (!old && !Object.keys(patch).some(key => patch[key]))) return;
     const item = h.normalizeOverride({
       ...(old ?? { ...target, id: "qb-" + Date.now() }),
       enabled: true,
@@ -246,8 +292,7 @@ export class QuickBar {
     const items = this.host.settings.overrides;
     if (old) items[items.indexOf(old)] = item;
     else items.push(item);
-    await this.persist(field === "paragraphSpacing" || field === "preserveExtraBlankLines"
-      || (!old?.enabled && item.modules.baseText) || (!old?.modules.baseText && group === "baseText"));
+    await this.persist(!!(old?.enabled && old.modules.baseText) !== item.modules.baseText);
   }
 
   private render(view: MarkdownView, el: HTMLElement, ctx?: Context) {
@@ -263,10 +308,10 @@ export class QuickBar {
       const trigger = button(el, name, () => this.open(view, name, trigger, ctx), "osc-qb-" + name.toLowerCase());
       return trigger;
     };
-    const img = panel("Img"), layout = panel("View"), style = panel("Style");
+    const text = panel("Text"), heading = panel("Headings"), img = panel("Img");
+    panel("Rules");
     const reset = button(el, "↺", () => void this.reset(this.target(view)), "osc-qb-reset");
     reset.setAttribute("aria-label", "Reset override for current scope");
-    if (!ctx) button(el, "×", () => void this.visible(false), "osc-qb-hide").setAttribute("aria-label", "Hide quick bar");
     const update = () => {
       const target = this.target(view);
       const item = this.lookup(target);
@@ -276,8 +321,8 @@ export class QuickBar {
         ? target.pattern + " · Switch scope" : "Vault root notes use File scope";
       scope.classList.toggle("osc-qb-active", !!active);
       img.classList.toggle("osc-qb-active", !!active?.images);
-      layout.classList.toggle("osc-qb-active", !!active?.baseText);
-      style.classList.toggle("osc-qb-active", !!(active?.baseText || active?.boldItalic));
+      text.classList.toggle("osc-qb-active", !!active?.baseText);
+      heading.classList.toggle("osc-qb-active", !!active?.headings);
       reset.disabled = !item;
     };
     const cleanup = () => {
@@ -302,25 +347,27 @@ export class QuickBar {
     const doc = anchor.ownerDocument;
     const win = doc.defaultView;
     const rect = anchor.getBoundingClientRect();
+    // Palette commands use the top edge of the note as a virtual button.
+    const bottom = anchor === view.contentEl ? rect.top : rect.bottom;
     if (ctx?.compact) ctx.closePopover?.();
     this.close?.();
     const box = doc.body.createDiv({ cls: "osc-qb-popover" });
     box.setAttribute("role", "dialog");
     box.setAttribute("aria-label", panel);
-    this.populate(box, panel, this.target(view));
+
     const viewport = win.visualViewport;
     const position = () => {
       const x = (viewport?.offsetLeft ?? 0) + 6, y = (viewport?.offsetTop ?? 0) + 6;
       const width = Math.max(0, (viewport?.width ?? win.innerWidth) - 12);
       const height = Math.max(0, (viewport?.height ?? win.innerHeight) - 12);
-      const above = rect.top - y - 6, below = y + height - rect.bottom - 6;
+      const above = rect.top - y - 6, below = y + height - bottom - 6;
       const limits = {
         "max-width": width + "px",
         "max-height": Math.min(height, Math.max(above, below, Math.min(140, height))) + "px"
       };
       box.setCssProps(limits);
       const size = box.getBoundingClientRect();
-      const top = below < size.height && above > below ? rect.top - size.height - 6 : rect.bottom + 6;
+      const top = below < size.height && above > below ? rect.top - size.height - 6 : bottom + 6;
       box.setCssProps({
         left: Math.max(x, Math.min(rect.left, x + width - size.width)) + "px",
         top: Math.max(y, Math.min(top, y + height - size.height)) + "px"
@@ -349,6 +396,7 @@ export class QuickBar {
       box.remove();
     };
     this.close = close;
+    this.populate(box, panel, view, position);
     position();
     queueMicrotask(() => {
       if (this.close !== close) return;
@@ -361,45 +409,125 @@ export class QuickBar {
     });
   }
 
-  private populate(box: HTMLElement, panel: Panel, target: Target) {
+  private rules(box: HTMLElement, path: string, position: () => void) {
+    const manage = (key?: string) => {
+      this.close?.();
+      this.host.openOverrideInSettings(key);
+    };
+    const render = () => {
+      const items = this.host.settings.overrides;
+      const offset = box.scrollTop;
+      box.replaceChildren();
+      box.createEl("strong", { text: "Rules (" + items.length + ")" });
+      if (!items.length) box.createDiv({ cls: "osc-qb-hint", text: "No customized file or folder rules yet." });
+      items.forEach((item, index) => {
+        const card = box.createDiv({ cls: "osc-qb-rule" });
+        card.classList.toggle("is-match", this.helpers.matchesOverride(path, item));
+        const name = item.name || "Override " + (index + 1);
+        card.createSpan({ cls: "osc-qb-name", text: name });
+        card.createSpan({ cls: "osc-qb-type", text: item.type === "file" ? "File" : item.type === "folder" ? "Folder" : "Path" });
+        card.createDiv({ cls: "osc-qb-path", text: item.pattern || "(empty path)" });
+        card.createDiv({ cls: "osc-qb-summary", text: overrideSummary(item).join(" · ") });
+        const actions = card.createDiv({ cls: "osc-qb-row" });
+        const change = (remove: boolean) => {
+          if (this.host.settingTab?.blockIfDirty("change overrides")) return;
+          const rules = this.host.settings.overrides;
+          const current = rules.find(rule => rule.id === item.id);
+          if (!current) return;
+          if (remove) {
+            rules.splice(rules.indexOf(current), 1);
+            new Notice("Deleted style override for " + name);
+          } else current.enabled = !current.enabled;
+          void this.persist(current.modules.baseText);
+          render();
+        };
+        button(actions, item.enabled ? "Disable" : "Enable", () => change(false));
+        const file = item.type === "file" && this.app.vault?.getFileByPath(this.helpers.normalizePathText(item.pattern));
+        if (file) button(actions, "Open", () => {
+          this.close?.();
+          void this.app.workspace.getLeaf().openFile(file);
+        });
+        button(actions, "Edit", () => manage(item.id));
+        button(actions, "Delete", () => change(true));
+      });
+      button(box, "Manage in Settings…", () => manage());
+      position();
+      box.scrollTop = offset;
+    };
+    render();
+  }
+
+  private headingPixels(view: MarkdownView, level: string, value: string) {
+    const doc = view.contentEl.ownerDocument;
+    const style = (el: Element) => doc.defaultView.getComputedStyle(el);
+    const content = view.contentEl.querySelector(".cm-content, .markdown-preview-view") || view.contentEl;
+    const base = parseFloat(style(content).fontSize) || 16;
+    const native = style(content).getPropertyValue("--" + level + "-size").trim();
+    const size = this.helpers.normalizeCssSizeText(value || native).toLowerCase();
+    const number = parseFloat(size);
+    if (size.endsWith("px")) return number;
+    if (size.endsWith("rem")) return number * (parseFloat(style(doc.documentElement).fontSize) || 16);
+    if (size.endsWith("em")) return number * base;
+    if (size.endsWith("%")) return number * base / 100;
+    if (size.endsWith("pt")) return number * 4 / 3;
+    const heading = content.querySelector(level + ", .cm-header-" + level.slice(1));
+    return (heading && parseFloat(style(heading).fontSize)) || base;
+  }
+
+  private populate(box: HTMLElement, panel: Panel, view: MarkdownView, position: () => void) {
+    const path = view.file.path;
+    if (panel === "Rules") return this.rules(box, path, position);
+    const target = this.target(view);
+    const group = panel === "Img" ? "images" : panel === "Text" ? "baseText" : "headings";
     const current = (field: string) => {
       const value = this.lookup(target)?.profile[field] || "";
       return value === "true" ? "on" : value === "false" ? "off" : value;
     };
     const row = (label: string, field: string) => {
-      const group = box.createDiv();
-      group.dataset.field = field;
-      group.createSpan({ text: label });
-      return group.createDiv({ cls: "osc-qb-row" });
+      const section = box.createDiv();
+      section.dataset.field = field;
+      section.createSpan({ text: label });
+      return section.createDiv({ cls: "osc-qb-row" });
     };
-    const chips = (label: string, field: string, choices: Record<string, string>, group: Group = "baseText") => {
+    const levels = new Map<string, HTMLButtonElement>();
+    const dots = () => {
+      const profile = this.lookup(target)?.profile || {};
+      levels.forEach((el, key) => {
+        const keys = key === "all" ? headings : [key];
+        el.classList.toggle("osc-qb-active", keys.some(prefix => customized(profile, prefix)));
+      });
+    };
+    const chips = (label: string, field: string, choices: Record<string, string>, placeholder?: string) => {
       const line = row(label, field);
+      const fields = field.startsWith("all") ? headings.map(level => level + field.slice(3)) : [field];
       const buttons = new Map<string, HTMLButtonElement>();
       let input: HTMLInputElement;
       const sync = () => {
-        const value = current(field);
-        buttons.forEach((el, key) => el.setAttribute("aria-pressed", String(value === key)));
+        const value = current(fields[0]);
+        const mixed = fields.some(key => current(key) !== value);
+        buttons.forEach((el, key) => el.setAttribute("aria-pressed", String(!mixed && value === key)));
         if (input) {
-          input.value = field === "lineHeight" && !this.helpers.isValidLineHeightValue(value) ? "" : value;
+          input.value = mixed ? "" : value;
           input.defaultValue = input.value;
+          input.placeholder = mixed ? "Mixed" : placeholder;
         }
+        dots();
       };
       const apply = (value: string) => {
-        void this.edit(target, group, field, value);
+        const patch: Record<string, string> = {};
+        fields.forEach(key => { patch[key] = value; });
+        void this.edit(target, group, patch);
         sync();
       };
       for (const [name, value] of [["Inherit", ""], ...Object.entries(choices)]) {
         buttons.set(value, button(line, name, () => apply(value)));
       }
-      if (field === "imageWidth" || field === "lineHeight") {
+      if (placeholder) {
         input = line.parentElement.createEl("input");
-        input.type = field === "imageWidth" ? "text" : "number";
-        input.step = "any";
-        input.placeholder = field === "imageWidth" ? "e.g. 60% or 480px" : "e.g. 1.5";
+        input.type = "text";
         input.setAttribute("aria-label", label);
         input.onblur = () => {
-          if (input.validity.badInput) sync();
-          else if (input.value !== input.defaultValue) apply(input.value);
+          if (input.value !== input.defaultValue) apply(input.value);
         };
         input.onkeydown = event => {
           if (event.key === "Enter") {
@@ -407,16 +535,18 @@ export class QuickBar {
             input.blur();
           }
         };
+        const hint = group === "headings" && this.host.settings.global[field];
+        if (hint) line.parentElement.createDiv({ cls: "osc-qb-hint", text: "Global · " + hint });
       }
       sync();
     };
-    const color = (label: string, field: string, group: Group = "baseText") => {
+    const color = (label: string, field: string) => {
       const line = row(label, field);
       const input = line.createEl("input");
       input.type = "color";
       input.setAttribute("aria-label", label);
       const apply = (value: string) => {
-        void this.edit(target, group, field, value);
+        void this.edit(target, group, { [field]: value });
         sync();
       };
       input.onchange = () => apply(input.value);
@@ -427,27 +557,52 @@ export class QuickBar {
       };
       sync();
     };
-    const toggle = { On: "on", Off: "off" };
     if (panel === "Img") {
-      chips("Image width", "imageWidth", { "240px": "240px", "400px": "400px", "500px": "500px", "700px": "700px" }, "images");
-      chips("Image alignment", "imageAlignment", { Left: "left", Center: "center", Right: "right" }, "images");
-      chips("Respect explicit size (![[img|300]])", "imageRespectExplicitSize", toggle, "images");
-    } else if (panel === "View") {
-      chips("Reading match", "paragraphSpacing", { Native: "native", Paragraphs: "matched", Document: "document" });
-      chips("Extra blank lines", "preserveExtraBlankLines", toggle);
-      chips("PDF match", "pdfMatchLivePreview", toggle);
-      chips("Line height", "lineHeight", { "1.4": "1.4", "1.5": "1.5", "1.6": "1.6", "1.8": "1.8" });
-    } else {
-      color("Text", "textColor");
-      color("Background", "backgroundColor");
+      chips("Image width", "imageWidth", { "240px": "240px", "400px": "400px", "500px": "500px", "700px": "700px" }, "e.g. 60% or 480px");
+      chips("Image alignment", "imageAlignment", { Left: "left", Center: "center", Right: "right" });
+      chips("Respect explicit size (![[img|300]])", "imageRespectExplicitSize", { On: "on", Off: "off" });
+    } else if (panel === "Text") {
+      chips("Main text font family", "fontFamily", fonts, "Custom font stack…");
+      color("Text color", "textColor");
+      color("Background color", "backgroundColor");
       chips("Text weight", "textWeight", { "400": "400", "500": "500" });
-      chips("Bold weight", "boldWeight", { "600": "600", "700": "700" }, "boldItalic");
-      color("Italic color", "italicColor", "boldItalic");
-      button(box, "Open Settings…", () => {
-        this.close?.();
-        this.app.setting?.open?.();
-        this.app.setting?.openTabById?.(id);
-      });
+    } else {
+      const strip = row("Level", "level");
+      const select = (selected: string) => {
+        levels.forEach((el, name) => el.setAttribute("aria-pressed", String(name === selected)));
+        box.querySelector<HTMLInputElement>("input:focus")?.blur();
+        box.replaceChildren(strip.parentElement);
+        chips("Font family", selected + "FontFamily", fonts, "Custom font stack…");
+        if (selected !== "all") {
+          chips("Font size", selected + "Size", {
+            "16px": "16px", "18px": "18px", "20px": "20px", "24px": "24px",
+            "28px": "28px", "32px": "32px", "40px": "40px"
+          }, "e.g. 22px or 1.4rem");
+        } else {
+          const line = row("Font size", "allSize");
+          const nudge = (step: number) => {
+            const patch: Record<string, string> = {};
+            const effective = this.host.getProfileForPath(target.pattern).profile;
+            for (const level of headings) {
+              const field = level + "Size";
+              const size = current(field) || effective[field];
+              const pixels = step && this.headingPixels(view, level, size);
+              patch[field] = step ? Math.max(1, Math.round((pixels + step) * 100) / 100) + "px" : "";
+            }
+            void this.edit(target, group, patch);
+            dots();
+          };
+          button(line, "−2px", () => nudge(-2));
+          button(line, "+2px", () => nudge(2));
+          button(line, "Reset sizes", () => nudge(0));
+        }
+        position();
+      };
+      for (const name of ["All", "Title", "H1", "H2", "H3", "H4", "H5", "H6"]) {
+        const key = name.toLowerCase();
+        levels.set(key, button(strip, name, () => select(key)));
+      }
+      select("all");
     }
   }
 }

@@ -1,3 +1,9 @@
+# Style Controller 0.1.42
+
+- Set a native body font per file or folder while keeping global typography in Obsidian Appearance.
+- Use Text, Headings and Img for quick edits. Rules shows every override and opens its Settings card. The new **Open style overrides overview** command opens Rules directly.
+- Filter compact override cards and edit one module at a time. Each rule keeps a single draft across tabs, including Views & Export under Base text.
+
 # Style Controller 0.1.41
 
 The new per-file quick bar docks in Bar Organizer v1 across Editing and Reading views. Without a host, enable **Show per-file quick bar** in Interface. The standalone preference defaults to off.
