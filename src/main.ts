@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { FontPresets, normalizeFontPresets } from "./font-presets";
 import { QuickBar, overrideSummary } from "./quick-bar";
 import {
   Plugin,
@@ -636,6 +637,7 @@ async function applyDraftAtomically({ draft, normalize, validate, commit, persis
 }
 
 const DEFAULT_SETTINGS = {
+  fontPresets: normalizeFontPresets(undefined),
   schemaVersion: SETTINGS_SCHEMA_VERSION,
   enabled: true,
   activeSettingsTab: "global",
@@ -1017,6 +1019,20 @@ class LayoutTemplateModal extends Modal {
 export default class StyleControllerPlugin extends Plugin {
   async onload() {
     await this.loadSettings();
+    this.fontPresets = new FontPresets(
+      () => this.settings.fontPresets,
+      async items => {
+        const previous = this.settings.fontPresets;
+        this.settings.fontPresets = items;
+        try {
+          await this.writeSettings();
+        } catch (error) {
+          this.settings.fontPresets = previous;
+          throw error;
+        }
+      },
+      value => validateFont(value).valid
+    );
     warnUnsafeStylePatterns(this.settings);
     this.settingTab = new StyleControllerSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
@@ -1058,12 +1074,16 @@ export default class StyleControllerPlugin extends Plugin {
 
   async saveSettings() {
     this.settings = normalizeSettings(this.settings);
+    await this.writeSettings();
+    this.applyStyles();
+    this.quickBar?.saved();
+  }
+
+  writeSettings() {
     const snapshot = cloneDraftValue(this.settings);
     const operation = (this.settingsWrite || Promise.resolve()).then(() => this.saveData(snapshot));
     this.settingsWrite = operation.catch(() => {});
-    await operation;
-    this.applyStyles();
-    this.quickBar?.saved();
+    return operation;
   }
 
   installBaseStyles() {
@@ -1071,6 +1091,7 @@ export default class StyleControllerPlugin extends Plugin {
   }
 
   removeStyles() {
+    this.fontPresets?.detach();
     this.quickBar?.dispose();
     this.quickBar = undefined;
     this.pdfExportScopes?.forEach((entry) => entry.cleanup());
@@ -1524,6 +1545,7 @@ function normalizeSettings(loaded) {
   const source = loaded && typeof loaded === "object" ? loaded : {};
   const migrateLegacyAutomaticDefaults = Number(source.schemaVersion || 0) < 5;
   const settings = { ...DEFAULT_SETTINGS, ...source };
+  settings.fontPresets = normalizeFontPresets(source.fontPresets);
   settings.enabled = true;
   settings.activeSettingsTab = settings.activeSettingsTab || "global";
   settings.interface = normalizeInterfaceSettings(source.interface || settings.interface);
@@ -4091,6 +4113,7 @@ class StyleControllerSettingTab extends PluginSettingTab {
 
   display() {
     const { containerEl } = this;
+    this.plugin.fontPresets?.detach(this.containerEl);
     this.clearScrollableTextFields();
     containerEl.addClass("osc-settings");
     if (!this.sectionMenuEl?.isConnected || this.sectionMenuEl.parentElement !== containerEl) {
@@ -4139,6 +4162,7 @@ class StyleControllerSettingTab extends PluginSettingTab {
     }
     this.drafts = new SectionDraftManager();
     this.calloutItemRecords = null;
+    this.plugin.fontPresets?.detach(this.containerEl);
     this.clearScrollableTextFields();
     this.containerEl.empty();
     this.containerEl.removeClass("osc-settings");
@@ -6200,27 +6224,8 @@ class StyleControllerSettingTab extends PluginSettingTab {
   }
 
   addFontControl(setting, profile, key, placeholder) {
-    const wrapper = setting.controlEl.createDiv({ cls: "osc-font-control" });
-    const resolvedDefault = placeholder || cssDefaultFontForField(key);
-    const input = wrapper.createEl("input", {
-      attr: { type: "text", placeholder: resolvedDefault || placeholder, list: "osc-font-suggestions" }
-    });
-    input.value = profile[key] || "";
-    const status = wrapper.createEl("span", { cls: "osc-font-status", text: "?" });
-    ensureFontDatalist();
-    this.addScrollableTextField(input, resolvedDefault || placeholder);
-
-    const updateStatus = () => {
-      updateFontStatus(status, validateFont(input.value, STYLE_FIELD_REGISTRY[key]));
-    };
-
-    input.addEventListener("input", () => {
-      profile[key] = input.value;
-      updateStatus();
-      this.noteDraftMutation(profile);
-      this.updateDraftPreview(profile);
-    });
-    updateStatus();
+    this.addDirectFontControl(setting, profile, key, placeholder, () => this.updateDraftPreview(profile),
+      placeholder || cssDefaultFontForField(key));
   }
 
   addWeightControl(setting, profile, key, placeholder) {
@@ -6361,9 +6366,8 @@ class StyleControllerSettingTab extends PluginSettingTab {
     });
   }
 
-  addDirectFontControl(setting, object, key, placeholder, onChange = null) {
+  addDirectFontControl(setting, object, key, placeholder, onChange = null, resolvedDefault = cssDefaultFontForField(key)) {
     const wrapper = setting.controlEl.createDiv({ cls: "osc-font-control" });
-    const resolvedDefault = cssDefaultFontForField(key);
     const input = wrapper.createEl("input", {
       attr: { type: "text", placeholder: resolvedDefault || placeholder, list: "osc-font-suggestions" }
     });
@@ -6372,11 +6376,23 @@ class StyleControllerSettingTab extends PluginSettingTab {
     ensureFontDatalist();
     this.addScrollableTextField(input, resolvedDefault || placeholder);
 
+    const presets = wrapper.createEl("details", { cls: "osc-font-presets" });
+    presets.createEl("summary", { text: "Font presets" });
+    const line = presets.createDiv({ cls: "osc-preset-row" });
+    const buttons = new Map();
+    const sync = () => buttons.forEach((button, value) =>
+      button.setAttribute("aria-pressed", String(input.value === value)));
+    this.plugin.fontPresets?.mount(line, input, value => {
+      input.value = value;
+      input.dispatchEvent(new input.ownerDocument.defaultView.Event("input", { bubbles: true }));
+    }, buttons, sync);
+
     const updateStatus = () => {
       updateFontStatus(status, validateFont(input.value, STYLE_FIELD_REGISTRY[key]));
     };
 
     input.addEventListener("input", () => {
+      sync();
       object[key] = input.value;
       updateStatus();
       this.noteDraftMutation(object);

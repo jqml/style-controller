@@ -1,3 +1,8 @@
+# Style Controller 0.1.44
+
+- Share font presets across Quick Bar and every Settings font picker. Add a name or stack with optional shorthand and automatic fallbacks.
+- Right-click or use **+ → Remove…** and confirm. Only Inherit and System are permanent. Removing a preset preserves applied fonts.
+
 # Style Controller 0.1.43
 
 - Draft Text, Headings and Img changes with a sticky **Revert** and **Apply** footer. Apply multiple heading levels together and keep the panel open to see the result.

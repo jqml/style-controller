@@ -2428,3 +2428,38 @@ body.style-controller-bottom-left-controls-left .workspace-split.mod-primary-spl
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+
+.osc-font-control { flex-wrap: wrap; }
+.osc-font-presets { flex: 0 0 100%; min-width: 0; text-align: start; }
+.osc-font-presets summary { color: var(--text-muted); font-size: var(--font-ui-smaller); cursor: pointer; }
+.osc-preset-row, .osc-preset-editor:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-block: 6px;
+}
+.osc-preset-editor:empty { display: none; }
+.osc-preset-editor > div, .osc-preset-editor input[type="text"] {
+  flex: 1 0 100%;
+  min-width: 0;
+  font-size: var(--font-ui-small);
+}
+.osc-preset-editor [role="alert"] { color: var(--text-error); }
+.osc-preset-editor [role="alert"]:empty { display: none; }
+.osc-preset-row button[aria-pressed="true"] {
+  color: var(--text-on-accent);
+  background: var(--interactive-accent);
+}
+.osc-preset-row button, .osc-preset-editor button, .osc-qb-fields [data-field$="FontFamily" i] button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.osc-preset-editor { overflow-wrap: anywhere; }
+@media (pointer: coarse) {
+  .osc-font-presets summary { line-height: 36px; }
+  .osc-preset-row button, .osc-preset-editor button {
+    min-height: 36px;
+    min-width: 36px;
+  }
+}

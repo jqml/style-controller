@@ -1,3 +1,4 @@
+import { normalizeQuickFont, type FontPresets } from "./font-presets";
 import { MarkdownView, Notice, type App, type Events, type EventRef, type Plugin } from "obsidian";
 
 const id = "style-controller";
@@ -10,6 +11,7 @@ type Override = {
   modules: Record<string, boolean>; profile: Record<string, string>;
 };
 type Host = Plugin & {
+  fontPresets: FontPresets;
   settingTab?: { blockIfDirty(action: string): boolean };
   getProfileForPath(path: string, excludedOverride?: Override): { profile: Record<string, string> };
   openOverrideInSettings(overrideId?: string): void;
@@ -56,38 +58,6 @@ function button(parent: HTMLElement, text: string, action: () => void, cls = "")
 }
 
 const headings = ["h1", "h2", "h3", "h4", "h5", "h6"];
-const fonts = {
-  System: "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
-  Georgia: "Georgia, 'Times New Roman', serif",
-  Times: "'Times New Roman', Times, serif",
-  Inter: "Inter, Arial, sans-serif",
-  Mono: "'SFMono-Regular', Menlo, monospace"
-};
-
-function normalizeQuickFont(raw: string) {
-  const value = raw.trim();
-  if (!value || /^inherit$/i.test(value)) return "";
-  const families = value.split(",").map(part => part.trim());
-  // CSS.supports is unavailable in some hosts. Reject incomplete names before adding fallbacks.
-  if (/[;{}]/.test(value) || families.some(name =>
-    !/^(?:"[^"]+"|'[^']+'|[\p{L}_-][\p{L}\p{M}\d_ -]*)$/u.test(name))) return null;
-  if (families.length >= 3) return value;
-  const [first, last] = families;
-  if (last) {
-    if (/^(serif|ui-serif)$/i.test(last)) return first + ", 'Times New Roman', " + last;
-    if (/^(monospace|ui-monospace)$/i.test(last)) return first + ", Menlo, " + last;
-    if (/^(sans-serif|system-ui|cursive|fantasy|emoji|math|fangsong|ui-sans-serif|ui-rounded)$/i.test(last)) {
-      return first + ", Arial, " + last;
-    }
-    return value + ", sans-serif";
-  }
-  if (/mono|code|courier|menlo|consolas/i.test(first)) return first + ", Menlo, monospace";
-  if (!/sans-serif/i.test(first) && /serif|georgia|times|garamond|palatino|baskerville|libertine|songti/i.test(first)) {
-    return first + ", Georgia, serif";
-  }
-  return first + ", Arial, sans-serif";
-}
-
 function customized(profile: Override["profile"], prefix: string) {
   return Object.keys(profile).some(key => key.startsWith(prefix) && String(profile[key] ?? "").trim());
 }
@@ -434,6 +404,7 @@ export class QuickBar {
       win.removeEventListener("resize", position);
       viewport?.removeEventListener("resize", position);
       viewport?.removeEventListener("scroll", position);
+      this.host.fontPresets.detach(box);
       box.remove();
     };
     this.close = close;
@@ -588,7 +559,7 @@ export class QuickBar {
         el.classList.toggle("osc-qb-active", keys.some(prefix => customized(profile, prefix)));
       });
     };
-    const chips = (label: string, field: string, choices: Record<string, string>, placeholder?: string) => {
+    const chips = (label: string, field: string, choices: Record<string, string> | null, placeholder?: string) => {
       const line = row(label, field);
       const fields = field.startsWith("all") ? headings.map(level => level + field.slice(3)) : [field];
       const buttons = new Map<string, HTMLButtonElement>();
@@ -609,7 +580,7 @@ export class QuickBar {
         fields.forEach(key => { patch[key] = value; });
         change(patch);
       };
-      for (const [name, value] of [["Inherit", ""], ...Object.entries(choices)]) {
+      if (choices) for (const [name, value] of [["Inherit", ""], ...Object.entries(choices ?? {})]) {
         buttons.set(value, button(line, name, () => apply(value)));
       }
       if (placeholder) {
@@ -619,6 +590,7 @@ export class QuickBar {
         if (/fontFamily$/i.test(field)) {
           this.helpers.ensureFontDatalist(box.ownerDocument);
           input.setAttribute("list", "osc-font-suggestions");
+          this.host.fontPresets.mount(line, input, apply, buttons, sync, position);
         }
         input.oninput = () => apply(input.value);
         input.onkeydown = event => {
@@ -656,7 +628,7 @@ export class QuickBar {
       chips("Image alignment", "imageAlignment", { Left: "left", Center: "center", Right: "right" });
       chips("Respect explicit size (![[img|300]])", "imageRespectExplicitSize", { On: "on", Off: "off" });
     } else if (panel === "Text") {
-      chips("Main text font family", "fontFamily", fonts, "Custom font stack…");
+      chips("Main text font family", "fontFamily", null, "Custom font stack…");
       color("Text color", "textColor");
       color("Background color", "backgroundColor");
       chips("Text weight", "textWeight", { "400": "400", "500": "500" });
@@ -665,8 +637,9 @@ export class QuickBar {
       const select = (selected: string) => {
         levels.forEach((el, name) => el.setAttribute("aria-pressed", String(name === selected)));
         controls.length = 0;
+        this.host.fontPresets.detach(body);
         body.replaceChildren(strip.parentElement);
-        chips("Font family", selected + "FontFamily", fonts, "Custom font stack…");
+        chips("Font family", selected + "FontFamily", null, "Custom font stack…");
         if (selected !== "all") {
           chips("Font size", selected + "Size", {
             "16px": "16px", "18px": "18px", "20px": "20px", "24px": "24px",

@@ -892,3 +892,118 @@ test("Img keeps a guarded or failed draft available for a single retry", async t
   assert.equal(profile.imageAlignment, "center");
   assert.equal(profile.imageRespectExplicitSize, "on");
 });
+
+test("legacy settings seed removable presets once and preserve empty lists, profiles and unknown settings", () => {
+  const { normalizeSettings } = record.exports;
+  const legacy = normalizeSettings({ schemaVersion: 9, global: { fontFamily: inter }, extra: "keep" });
+  assert.deepEqual(legacy.fontPresets.map(p => p.label), ["Georgia", "Times", "Inter", "Mono"]);
+  legacy.fontPresets.length = 0;
+  const saved = normalizeSettings(JSON.parse(JSON.stringify(legacy)));
+  assert.deepEqual(saved.fontPresets, []);
+  assert.equal(saved.global.fontFamily, inter);
+  assert.equal(saved.extra, "keep");
+  const custom = { label: " Book ", value: "Linux Libertine" };
+  assert.deepEqual(normalizeSettings({ fontPresets: [
+    null, {}, { label: "system", value: inter }, { label: " Inherit ", value: georgia },
+    { label: "Bad", value: "Bad; color:red" }, custom, custom
+  ] }).fontPresets, [{ label: "Book", value: "Linux Libertine, Georgia, serif" }]);
+});
+
+function presetButton(root, label) {
+  const button = [...root.querySelectorAll("button")].find(el => el.textContent === label);
+  assert.ok(button, label);
+  return button;
+}
+
+test("shared picker saves independently, synchronizes Settings and Quick Bar and confirms every removal", async t => {
+  const { plugin, doc, window, click, get, writes, chip } = await setup(t);
+  const tab = plugin.settingTab;
+  tab.containerEl = doc.body.createDiv();
+  const heading = new Setting(tab.containerEl), explorer = new Setting(tab.containerEl);
+  const draft = { h1FontFamily: "", fontFamily: "" };
+  let previews = 0;
+  tab.updateDraftPreview = () => previews++;
+  tab.addFontControl(heading, draft, "h1FontFamily", "Font");
+  tab.addDirectFontControl(explorer, draft, "fontFamily", "Font", () => previews++);
+  await click(".osc-qb-text");
+  const row = get('[data-field="fontFamily"] .osc-qb-row');
+  const editor = get(".osc-qb-popover .osc-preset-editor");
+  const context = el => el.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  for (const label of ["Inherit", "System"]) {
+    context(presetButton(row, label));
+    assert.equal(editor.childElementCount, 0);
+  }
+  const before = writes.length;
+  presetButton(row, "+").click();
+  const [font, name] = editor.querySelectorAll("input");
+  font.value = "Avenir Next";
+  name.value = "SYSTEM";
+  presetButton(editor, "Add").click();
+  assert.match(editor.textContent, /unique/);
+  name.value = "Book";
+  font.value = "Bad; color:red";
+  presetButton(editor, "Add").click();
+  assert.equal(writes.length, before);
+  font.value = "Avenir Next";
+  presetButton(editor, "Add").click();
+  await tick();
+  const stack = "Avenir Next, Arial, sans-serif";
+  assert.equal(writes.length, before + 1);
+  assert.equal(writes.at(-1).overrides.length, 1);
+  assert.deepEqual(record.exports.normalizeSettings(writes.at(-1)).fontPresets.at(-1), { label: "Book", value: stack });
+  assert.equal(presetButton(row, "Book").getAttribute("aria-pressed"), "true");
+  context(presetButton(row, "Georgia"));
+  presetButton(editor, "Cancel").click();
+  assert.equal(writes.length, before + 1);
+  context(presetButton(row, "Georgia"));
+  presetButton(editor, "Remove").click();
+  await tick();
+  assert.doesNotMatch(tab.containerEl.textContent, /Georgia/);
+  for (const setting of [heading, explorer]) presetButton(setting.controlEl, "Book").click();
+  assert.deepEqual(draft, { h1FontFamily: stack, fontFamily: stack });
+  assert.equal(previews, 2);
+  await click(".osc-qb-headings");
+  await chip("allFontFamily", "Book");
+  const touchEditor = get(".osc-qb-popover .osc-preset-editor");
+  await chip("allFontFamily", "+");
+  presetButton(touchEditor, "Remove…").click();
+  assert.doesNotMatch(touchEditor.textContent, /Inherit|System/);
+  presetButton(touchEditor, "Book").click();
+  assert.equal(writes.length, before + 2);
+  presetButton(touchEditor, "Remove").click();
+  await tick();
+  assert.equal(writes.length, before + 3);
+  assert.doesNotMatch(get(".osc-qb-popover").textContent, /Book/);
+  assert.equal(get(fieldInput("allFontFamily")).value, stack);
+  assert.equal(draft.h1FontFamily, stack);
+  assert.equal(plugin.fontPresets.views.size, 3);
+  plugin.onunload();
+  assert.equal(plugin.fontPresets.views.size, 0);
+  assert.equal(get(".osc-qb-popover"), null);
+});
+
+test("Settings can restore a starter after a failed save without changing the draft prematurely", async t => {
+  const { plugin, doc, writes } = await setup(t);
+  plugin.settings.fontPresets = [];
+  const tab = plugin.settingTab;
+  tab.containerEl = doc.body.createDiv();
+  const setting = new Setting(tab.containerEl);
+  const draft = { titleFontFamily: inter };
+  tab.addDirectFontControl(setting, draft, "titleFontFamily", "Font");
+  const root = setting.controlEl;
+  presetButton(root, "+").click();
+  root.querySelector(".osc-preset-editor input").value = "Georgia";
+  const save = plugin.saveData;
+  plugin.saveData = async () => { throw new Error("offline"); };
+  presetButton(root, "Add").click();
+  await tick();
+  assert.deepEqual(plugin.settings.fontPresets, []);
+  assert.equal(draft.titleFontFamily, inter);
+  plugin.saveData = save;
+  presetButton(root, "Add").click();
+  await tick();
+  assert.equal(draft.titleFontFamily, georgia);
+  assert.deepEqual(writes.at(-1).fontPresets, [{ label: "Georgia", value: georgia }]);
+  tab.hide();
+  assert.equal(plugin.fontPresets.views.size, 0);
+});
