@@ -1,9 +1,10 @@
 // @ts-nocheck
-import { FontPresets, normalizeFontPresets } from "./font-presets";
+import { FontPresets, normalizeFontPresets, normalizeNumericPresets, numericPresets, describeInheritance, SIZE_UNITS } from "./font-presets";
 import { QuickBar, overrideSummary } from "./quick-bar";
 import {
   Plugin,
   PluginSettingTab,
+  MarkdownView,
   MarkdownRenderer,
   MarkdownRenderChild,
   Notice,
@@ -46,7 +47,7 @@ const LEGACY_AUTOMATIC_CALLOUT_DEFAULTS = {
   multiColumnBorderWidth: "1px",
   multiColumnBorderStyle: "groove"
 };
-const SIZE_UNITS = ["px", "rem", "em", "%", "pt"];
+
 const BORDER_STYLES = ["solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset", "none"];
 const VALID_BORDER_STYLES = [...BORDER_STYLES, "hidden"];
 const CALLOUT_SPACING_GROUPS = [
@@ -638,6 +639,8 @@ async function applyDraftAtomically({ draft, normalize, validate, commit, persis
 
 const DEFAULT_SETTINGS = {
   fontPresets: normalizeFontPresets(undefined),
+  weightPresets: normalizeNumericPresets("weight"),
+  sizePresets: normalizeNumericPresets("size"),
   schemaVersion: SETTINGS_SCHEMA_VERSION,
   enabled: true,
   activeSettingsTab: "global",
@@ -1019,26 +1022,25 @@ class LayoutTemplateModal extends Modal {
 export default class StyleControllerPlugin extends Plugin {
   async onload() {
     await this.loadSettings();
-    this.fontPresets = new FontPresets(
-      () => this.settings.fontPresets,
-      async items => {
-        const previous = this.settings.fontPresets;
-        this.settings.fontPresets = items;
-        try {
-          await this.writeSettings();
-        } catch (error) {
-          this.settings.fontPresets = previous;
-          throw error;
-        }
-      },
-      value => validateFont(value).valid
-    );
+    const save = key => async items => {
+      const previous = this.settings[key];
+      this.settings[key] = items;
+      try {
+        await this.writeSettings();
+      } catch (error) {
+        this.settings[key] = previous;
+        throw error;
+      }
+    };
+    this.fontPresets = new FontPresets(() => this.settings.fontPresets, save("fontPresets"), value => validateFont(value).valid);
+    this.weightPresets = numericPresets("weight", () => this.settings.weightPresets, save("weightPresets"));
+    this.sizePresets = numericPresets("size", () => this.settings.sizePresets, save("sizePresets"));
     warnUnsafeStylePatterns(this.settings);
     this.settingTab = new StyleControllerSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
     this.quickBar = new QuickBar(this, {
       normalizePathText, matchesOverride, normalizeOverride, validateOverrideSection,
-      normalizeCssSizeText, normalizeHexColor, validateFont, ensureFontDatalist,
+      normalizeCssSizeText, normalizeHexColor, validateFont, validateFontWeight, ensureFontDatalist,
       defaults: DEFAULT_OVERRIDE_MODULES, fields: PROFILE_GROUP_FIELDS
     });
     this.quickBar.start();
@@ -1091,7 +1093,7 @@ export default class StyleControllerPlugin extends Plugin {
   }
 
   removeStyles() {
-    this.fontPresets?.detach();
+    this.detachPresets?.();
     this.quickBar?.dispose();
     this.quickBar = undefined;
     this.pdfExportScopes?.forEach((entry) => entry.cleanup());
@@ -1522,6 +1524,63 @@ export default class StyleControllerPlugin extends Plugin {
     }
   }
 
+  detachPresets(root) {
+    for (const picker of [this.fontPresets, this.weightPresets, this.sizePresets]) picker?.detach(root);
+  }
+
+  inheritedValue(field, path, excluded, view, fallback = "") {
+    const { profile, overrideFontFamily } = path ? this.getProfileForPath(path, excluded) : { profile: {}, overrideFontFamily: "" };
+    // Legacy global fontFamily is stored for compatibility only.
+    const base = field === "fontFamily";
+    const value = base ? overrideFontFamily : String(profile[field] || "").trim();
+    if (value && !/^inherit$/i.test(value) && (base || normalizedCssVariableValue(field,
+      STYLE_FIELD_REGISTRY[field]?.variable, value))) return value;
+
+    const doc = view?.contentEl.ownerDocument || document.body.ownerDocument;
+    const content = view?.contentEl.querySelector(".cm-content, .markdown-preview-view") || view?.contentEl || doc.body;
+    const scope = view?.containerEl;
+    const level = field.match(/^(h[1-6]|title)/)?.[0];
+    const size = field.endsWith("Size");
+    const weight = field === "textWeight";
+    if (field.endsWith("Weight") && !weight) return fallback;
+    // Read native styles without the current rule feeding back into its own hint.
+    const classes = [styleFieldActiveClass(field)];
+    if (base || field.endsWith("FontFamily")) classes.push("style-controller-override-font-family-active");
+    if (level === "title") classes.push(size ? STYLE_TITLE_SIZE_ACTIVE_CLASS : STYLE_TITLE_FONT_ACTIVE_CLASS);
+    const active = classes.filter(name => scope?.classList.contains(name));
+    const original = scope?.className;
+    if (active.length) scope.classList.remove(...active);
+    try {
+      const style = el => doc.defaultView.getComputedStyle(el);
+      const note = style(content);
+      const variable = name => {
+        for (const el of new Set([content, scope, doc.body, doc.documentElement])) {
+          if (!el) continue;
+          const text = style(el).getPropertyValue(name).trim();
+          if (text && !/^(inherit|initial|unset|var\()/i.test(text)) return text;
+        }
+        return "";
+      };
+      if (weight) return note.fontWeight || variable("--font-normal") || fallback;
+      if (level) {
+        const element = view?.contentEl.querySelector(level === "title" ? ".inline-title"
+          : level + ", .cm-header-" + level[1] + ":not(.cm-formatting)");
+        const native = variable("--" + (level === "title" ? "inline-title" : level) + (size ? "-size" : "-font"));
+        const computed = element && style(element);
+        if (size) return computed?.fontSize || native || fallback;
+        if (computed?.fontFamily && computed.fontFamily !== note.fontFamily) return computed.fontFamily;
+        if (native) return native;
+        const bodyFont = excluded ? this.getProfileForPath(path).overrideFontFamily : overrideFontFamily;
+        if (bodyFont) return bodyFont;
+        if (computed?.fontFamily) return computed.fontFamily;
+      }
+      if (!base && fallback) return fallback;
+      return variable("--font-text") || note.fontFamily;
+    } finally {
+      if (active.length) scope.className = original;
+    }
+  }
+
   getProfileForPath(path, excludedOverride = undefined) {
     let profile = { ...DEFAULT_PROFILE, ...this.settings.global };
     let name = "global";
@@ -1546,6 +1605,8 @@ function normalizeSettings(loaded) {
   const migrateLegacyAutomaticDefaults = Number(source.schemaVersion || 0) < 5;
   const settings = { ...DEFAULT_SETTINGS, ...source };
   settings.fontPresets = normalizeFontPresets(source.fontPresets);
+  settings.weightPresets = normalizeNumericPresets("weight", source.weightPresets);
+  settings.sizePresets = normalizeNumericPresets("size", source.sizePresets);
   settings.enabled = true;
   settings.activeSettingsTab = settings.activeSettingsTab || "global";
   settings.interface = normalizeInterfaceSettings(source.interface || settings.interface);
@@ -4113,7 +4174,7 @@ class StyleControllerSettingTab extends PluginSettingTab {
 
   display() {
     const { containerEl } = this;
-    this.plugin.fontPresets?.detach(this.containerEl);
+    this.plugin.detachPresets?.(this.containerEl);
     this.clearScrollableTextFields();
     containerEl.addClass("osc-settings");
     if (!this.sectionMenuEl?.isConnected || this.sectionMenuEl.parentElement !== containerEl) {
@@ -4162,7 +4223,7 @@ class StyleControllerSettingTab extends PluginSettingTab {
     }
     this.drafts = new SectionDraftManager();
     this.calloutItemRecords = null;
-    this.plugin.fontPresets?.detach(this.containerEl);
+    this.plugin.detachPresets?.(this.containerEl);
     this.clearScrollableTextFields();
     this.containerEl.empty();
     this.containerEl.removeClass("osc-settings");
@@ -6059,6 +6120,9 @@ class StyleControllerSettingTab extends PluginSettingTab {
     };
     input.addEventListener("input", save);
     select.addEventListener("change", save);
+    if (/^(title|h[1-6])Size$/.test(key)) {
+      this.addPresetControl(setting.controlEl, profile, key, input, "Size", placeholder, select);
+    }
   }
 
   addLineHeightControl(setting, profile, placeholder) {
@@ -6245,6 +6309,7 @@ class StyleControllerSettingTab extends PluginSettingTab {
     };
     input?.addEventListener("input", updateStatus);
     updateStatus();
+    this.addPresetControl(setting.controlEl, profile, key, input, "Weight", resolvedDefault || placeholder);
   }
 
   addFontStyleControl(setting, profile, key) {
@@ -6366,6 +6431,58 @@ class StyleControllerSettingTab extends PluginSettingTab {
     });
   }
 
+  addPresetControl(wrapper, object, key, input, label, fallback, unit = null) {
+    const font = label === "Font";
+    const picker = font ? this.plugin.fontPresets : unit ? this.plugin.sizePresets : this.plugin.weightPresets;
+    if (!picker) return;
+    const draft = this.drafts?.objectEntries.get(object)?.value;
+    const rule = draft?.profile === object ? draft : null;
+    const view = this.plugin.app?.workspace?.getActiveViewOfType?.(MarkdownView);
+    const doc = input.ownerDocument;
+    let inherited = fallback;
+    if (rule?.type === "path-contains") inherited = "";
+    else if (object === this.calloutDraftView && key === "titleFontFamily") {
+      inherited = withPreviewProbe(probe => {
+        const title = probe.createDiv({ cls: "callout" }).createDiv({ cls: "callout-title" });
+        return doc.defaultView.getComputedStyle(title).fontFamily;
+      });
+    } else if (rule || /^(h[1-6]|title)(FontFamily|Size)$/.test(key)) {
+      const excluded = rule && this.plugin.settings.overrides.find(o => o.id === rule.id);
+      inherited = this.plugin.inheritedValue(key, rule?.pattern, excluded, view, fallback);
+    } else if (key === "fontFamily") {
+      inherited = withPreviewProbe(probe => {
+        probe.className = "nav-files-container";
+        const item = probe.createDiv({ cls: "nav-file-title" });
+        return doc.defaultView.getComputedStyle(item).fontFamily;
+      }) || doc.defaultView.getComputedStyle(doc.body).getPropertyValue("--font-interface").trim();
+    }
+    if (font && inherited) input.placeholder = inherited;
+    const presets = wrapper.createEl("details", { cls: "osc-font-presets" });
+    const summary = presets.createEl("summary", { text: label + " presets" });
+    const hint = summary.createSpan({ cls: "osc-inherit-hint" });
+    const line = presets.createDiv({ cls: "osc-preset-row" });
+    const buttons = new Map();
+    const current = () => input.value && input.value + (unit?.value || "");
+    const sync = () => {
+      const value = current();
+      buttons.forEach((button, key) => button.setAttribute("aria-pressed", String(value === key)));
+    };
+    picker.mount(line, current, value => {
+      if (unit) {
+        const parsed = parseCssSize(value);
+        input.value = parsed.value;
+        if (value) unit.value = parsed.unit;
+      } else input.value = value;
+      input.dispatchEvent(new doc.defaultView.Event("input", { bubbles: true }));
+    }, buttons, () => {
+      sync();
+      describeInheritance(hint, buttons, [inherited], font);
+    });
+    input.addEventListener("input", sync);
+    unit?.addEventListener("change", sync);
+    return inherited;
+  }
+
   addDirectFontControl(setting, object, key, placeholder, onChange = null, resolvedDefault = cssDefaultFontForField(key)) {
     const wrapper = setting.controlEl.createDiv({ cls: "osc-font-control" });
     const input = wrapper.createEl("input", {
@@ -6374,25 +6491,14 @@ class StyleControllerSettingTab extends PluginSettingTab {
     input.value = object[key] || "";
     const status = wrapper.createEl("span", { cls: "osc-font-status", text: "?" });
     ensureFontDatalist();
+    resolvedDefault = this.addPresetControl(wrapper, object, key, input, "Font", resolvedDefault) || resolvedDefault;
     this.addScrollableTextField(input, resolvedDefault || placeholder);
-
-    const presets = wrapper.createEl("details", { cls: "osc-font-presets" });
-    presets.createEl("summary", { text: "Font presets" });
-    const line = presets.createDiv({ cls: "osc-preset-row" });
-    const buttons = new Map();
-    const sync = () => buttons.forEach((button, value) =>
-      button.setAttribute("aria-pressed", String(input.value === value)));
-    this.plugin.fontPresets?.mount(line, input, value => {
-      input.value = value;
-      input.dispatchEvent(new input.ownerDocument.defaultView.Event("input", { bubbles: true }));
-    }, buttons, sync);
 
     const updateStatus = () => {
       updateFontStatus(status, validateFont(input.value, STYLE_FIELD_REGISTRY[key]));
     };
 
     input.addEventListener("input", () => {
-      sync();
       object[key] = input.value;
       updateStatus();
       this.noteDraftMutation(object);
@@ -6418,6 +6524,7 @@ class StyleControllerSettingTab extends PluginSettingTab {
     };
     input?.addEventListener("input", updateStatus);
     updateStatus();
+    this.addPresetControl(setting.controlEl, object, key, input, "Weight", resolvedDefault);
   }
 }
 

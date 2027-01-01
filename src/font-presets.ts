@@ -61,12 +61,62 @@ function action(parent: HTMLElement, text: string, run: () => void) {
   return button;
 }
 
+export const SIZE_UNITS = ["px", "rem", "em", "%", "pt"];
+type NumericKind = "weight" | "size";
+const defaults = {
+  weight: ["400", "500", "600", "700"],
+  size: ["16px", "18px", "20px", "24px", "28px", "32px", "40px"]
+};
+
+export function numericValue(kind: NumericKind, raw: string) {
+  const text = raw.trim().toLowerCase();
+  if (kind === "weight") {
+    return /^\d+$/.test(text) && +text >= 1 && +text <= 1000 ? String(+text) : "";
+  }
+  const match = /^(\d*\.?\d+)([a-z%]+)$/.exec(text);
+  if (!match || !SIZE_UNITS.includes(match[2]) || !Number.isFinite(+match[1]) || +match[1] <= 0) return "";
+  const number = String(+match[1]);
+  return number.includes("e") ? "" : number + match[2];
+}
+
+export function normalizeNumericPresets(kind: NumericKind, raw?: unknown): string[] {
+  if (!Array.isArray(raw)) return [...defaults[kind]];
+  const values = new Set<string>();
+  for (const item of raw as unknown[]) {
+    if (typeof item !== "string" && typeof item !== "number") continue;
+    const value = numericValue(kind, String(item));
+    if (value) values.add(value);
+  }
+  return [...values];
+}
+
+export function numericPresets(kind: NumericKind, read: () => string[], write: (items: string[]) => Promise<void>) {
+  return new FontPresets(() => read().map(value => ({ label: value, value })),
+    items => write(items.map(item => item.value)), Boolean, kind);
+}
+
+export function describeInheritance(target: HTMLElement, buttons: Map<string, HTMLButtonElement>,
+  values: string[], font: boolean) {
+  const unique = [...new Set(values)];
+  const full = unique.length === 1 ? unique[0] : values.map((value, i) =>
+    "H" + String(i + 1) + " · " + (value || "Default")).join("\n");
+  if (!full) return;
+  const primary = font ? full.match(/^(?:"([^"]+)"|'([^']+)'|([^,]+))/)?.slice(1).find(Boolean)?.trim() : full;
+  target.textContent = "Inherit · " + (unique.length > 1 ? "Mixed" : primary || full);
+  target.title = full;
+  const chip = buttons.get("");
+  if (chip) {
+    chip.title = full;
+    chip.setAttribute("aria-label", "Inherit · " + full);
+  }
+}
+
 export class FontPresets {
   private views = new Map<HTMLElement, () => void>();
   private busy = false;
 
   constructor(private read: () => Preset[], private write: (items: Preset[]) => Promise<void>,
-    private valid: (value: string) => boolean) {}
+    private valid: (value: string) => boolean, private kind: "font" | NumericKind = "font") {}
 
   detach(root?: HTMLElement) {
     for (const line of this.views.keys()) {
@@ -84,7 +134,7 @@ export class FontPresets {
     try {
       await this.write(items);
     } catch {
-      new Notice("Could not save font presets. Try again.");
+      new Notice("Could not save presets. Try again.");
       return;
     } finally {
       this.busy = false;
@@ -93,7 +143,7 @@ export class FontPresets {
     done();
   }
 
-  mount(line: HTMLElement, input: HTMLInputElement, choose: (value: string) => void,
+  mount(line: HTMLElement, current: () => string, choose: (value: string) => void,
     buttons: Map<string, HTMLButtonElement>, sync: () => void, resize = () => {}) {
     const editor = line.parentElement.createDiv({ cls: "osc-preset-editor" });
     line.after(editor);
@@ -116,28 +166,48 @@ export class FontPresets {
     };
     const manage = () => {
       reset();
-      const font = editor.createEl("input");
-      font.type = "text";
-      font.placeholder = "Font name or CSS stack";
-      font.setAttribute("aria-label", font.placeholder);
-      font.setAttribute("list", "osc-font-suggestions");
-      if (!buttons.has(input.value)) font.value = input.value;
-      const name = editor.createEl("input");
-      name.type = "text";
-      name.placeholder = "Label (optional)";
-      name.setAttribute("aria-label", name.placeholder);
+      const field = editor.createEl("input");
+      const kind = this.kind;
+      field.type = "text";
+      field.placeholder = kind === "font" ? "Font name or CSS stack" : kind === "weight" ? "Weight (1–1000)" : "Font size";
+      field.setAttribute("aria-label", field.placeholder);
+      let name: HTMLInputElement | undefined;
+      let unit: HTMLSelectElement | undefined;
+      if (kind === "font") {
+        field.setAttribute("list", "osc-font-suggestions");
+        name = editor.createEl("input");
+        name.placeholder = "Label (optional)";
+        name.setAttribute("aria-label", name.placeholder);
+      } else {
+        field.inputMode = kind === "weight" ? "numeric" : "decimal";
+        if (kind === "size") {
+          unit = editor.createEl("select");
+          unit.setAttribute("aria-label", "Size unit");
+          for (const value of SIZE_UNITS) unit.createEl("option", { text: value, value });
+        }
+      }
+      const selected = current();
+      if (!buttons.has(selected)) {
+        const size = unit && numericValue("size", selected).match(/^([\d.]+)(.+)$/);
+        if (unit && size) {
+          field.value = size[1];
+          unit.value = size[2];
+        } else field.value = selected;
+      }
       const error = editor.createDiv();
       error.setAttribute("role", "alert");
       const add = () => {
-        const starter = starters.find(p => p.label.toLowerCase() === font.value.trim().toLowerCase());
-        const value = starter?.value ?? normalizeQuickFont(font.value);
+        const starter = kind === "font" ? starters.find(p => p.label.toLowerCase() === field.value.trim().toLowerCase()) : undefined;
+        const value = kind === "font" ? starter?.value ?? normalizeQuickFont(field.value)
+          : numericValue(kind, field.value.trim() + (unit?.value ?? ""));
         if (!value || !this.valid(value)) {
-          error.textContent = "Enter a valid font name or stack.";
+          error.textContent = kind === "font" ? "Enter a valid font name or stack."
+            : kind === "weight" ? "Enter a whole number from 1 to 1000." : "Enter a positive size.";
         } else {
-          const label = name.value.trim() || starter?.label || value.split(",")[0].replace(/['"]/g, "").trim();
+          const label = name?.value.trim() || starter?.label || value.split(",")[0].replace(/['"]/g, "").trim();
           const item = { label, value };
           if (!label || conflicts([...permanent, ...this.read()], item)) {
-            error.textContent = "Use a unique label and font stack.";
+            error.textContent = name ? "Use a unique label and font stack." : "This preset already exists.";
           } else {
             void this.persist([...this.read(), item], () => {
               if (this.views.has(line)) {
@@ -150,7 +220,7 @@ export class FontPresets {
         resize();
       };
       editor.onkeydown = event => {
-        if (event.key === "Enter" && !event.isComposing && (event.target === font || event.target === name)) {
+        if (event.key === "Enter" && !event.isComposing && (event.target === field || event.target === name)) {
           event.preventDefault();
           event.stopPropagation();
           add();
@@ -167,14 +237,15 @@ export class FontPresets {
       });
       remove.hidden = !this.read().length;
       resize();
-      font.focus();
+      field.focus();
     };
     const render = () => {
       if (remove) remove.hidden = !this.read().length;
       else reset();
       buttons.clear();
       line.replaceChildren();
-      for (const item of [...permanent, ...this.read()]) {
+      const fixed = this.kind === "font" ? permanent : permanent.slice(0, 1);
+      for (const item of [...fixed, ...this.read()]) {
         const chip = action(line, item.label, () => choose(item.value));
         chip.title = item.value || "Inherit";
         buttons.set(item.value, chip);
@@ -187,7 +258,7 @@ export class FontPresets {
         }
       }
       const plus = action(line, "+", manage);
-      plus.title = "Add or remove font presets";
+      plus.title = "Add or remove " + this.kind + " presets";
       plus.setAttribute("aria-label", plus.title);
       sync();
       resize();

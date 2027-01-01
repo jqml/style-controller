@@ -1,4 +1,4 @@
-import { normalizeQuickFont, type FontPresets } from "./font-presets";
+import { describeInheritance, numericValue, normalizeQuickFont, type FontPresets } from "./font-presets";
 import { MarkdownView, Notice, type App, type Events, type EventRef, type Plugin } from "obsidian";
 
 const id = "style-controller";
@@ -12,6 +12,10 @@ type Override = {
 };
 type Host = Plugin & {
   fontPresets: FontPresets;
+  weightPresets: FontPresets;
+  sizePresets: FontPresets;
+  detachPresets(root: HTMLElement): void;
+  inheritedValue(field: string, path: string, excluded: Override | undefined, view: MarkdownView): string;
   settingTab?: { blockIfDirty(action: string): boolean };
   getProfileForPath(path: string, excludedOverride?: Override): { profile: Record<string, string> };
   openOverrideInSettings(overrideId?: string): void;
@@ -27,6 +31,7 @@ interface Helpers {
   normalizeCssSizeText(value: string): string;
   normalizeHexColor(value: string): string;
   ensureFontDatalist(doc: Document): void;
+  validateFontWeight(value: string): { valid: boolean };
   validateFont(value: string): { valid: boolean };
   defaults: Record<string, boolean>;
   fields: Record<Group, string[]>;
@@ -268,6 +273,10 @@ export class QuickBar {
           return prefix + "Check font names, commas and matching quotes.";
         }
         patch[field] = font;
+      } else if (field === "textWeight") {
+        const weight = numericValue("weight", value);
+        if (value && (!weight || !h.validateFontWeight(weight).valid)) return "Enter a whole number from 1 to 1000.";
+        patch[field] = weight;
       } else if (field === "imageWidth" || (group === "headings" && field.endsWith("Size"))) {
         const size = h.normalizeCssSizeText(value);
         if (value && (!size || value.startsWith("-"))) {
@@ -404,7 +413,7 @@ export class QuickBar {
       win.removeEventListener("resize", position);
       viewport?.removeEventListener("resize", position);
       viewport?.removeEventListener("scroll", position);
-      this.host.fontPresets.detach(box);
+      this.host.detachPresets(box);
       box.remove();
     };
     this.close = close;
@@ -590,7 +599,18 @@ export class QuickBar {
         if (/fontFamily$/i.test(field)) {
           this.helpers.ensureFontDatalist(box.ownerDocument);
           input.setAttribute("list", "osc-font-suggestions");
-          this.host.fontPresets.mount(line, input, apply, buttons, sync, position);
+        }
+        if (!choices) {
+          const font = /fontFamily$/i.test(field);
+          const weight = field === "textWeight";
+          if (weight) input.inputMode = "numeric";
+          const picker = font ? this.host.fontPresets : weight ? this.host.weightPresets : this.host.sizePresets;
+          const values = fields.map(key => this.host.inheritedValue(key, target.pattern, this.lookup(target), view));
+          const hint = line.parentElement.createDiv({ cls: "osc-qb-hint" });
+          picker.mount(line, () => input.value, apply, buttons, () => {
+            sync();
+            describeInheritance(hint, buttons, values, font);
+          }, position);
         }
         input.oninput = () => apply(input.value);
         input.onkeydown = event => {
@@ -600,8 +620,6 @@ export class QuickBar {
             applyButton.click();
           }
         };
-        const hint = group === "headings" && this.host.settings.global[field];
-        if (hint) line.parentElement.createDiv({ cls: "osc-qb-hint", text: "Global · " + hint });
       }
       controls.push(sync);
       sync();
@@ -631,20 +649,17 @@ export class QuickBar {
       chips("Main text font family", "fontFamily", null, "Custom font stack…");
       color("Text color", "textColor");
       color("Background color", "backgroundColor");
-      chips("Text weight", "textWeight", { "400": "400", "500": "500" });
+      chips("Text weight", "textWeight", null, "Custom weight (1–1000)");
     } else {
       const strip = row("Level", "level");
       const select = (selected: string) => {
         levels.forEach((el, name) => el.setAttribute("aria-pressed", String(name === selected)));
         controls.length = 0;
-        this.host.fontPresets.detach(body);
+        this.host.detachPresets(body);
         body.replaceChildren(strip.parentElement);
         chips("Font family", selected + "FontFamily", null, "Custom font stack…");
         if (selected !== "all") {
-          chips("Font size", selected + "Size", {
-            "16px": "16px", "18px": "18px", "20px": "20px", "24px": "24px",
-            "28px": "28px", "32px": "32px", "40px": "40px"
-          }, "e.g. 22px or 1.4rem");
+          chips("Font size", selected + "Size", null, "e.g. 22px or 1.4rem");
         } else {
           const line = row("Font size", "allSize");
           const nudge = (step: number) => {

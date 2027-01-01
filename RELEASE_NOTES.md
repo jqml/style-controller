@@ -1,3 +1,8 @@
+# Style Controller 0.1.45
+
+- See the inherited font beside the picker and hover for its full stack. Global body fonts remain under Obsidian Appearance.
+- Enter a custom Text weight (1–1000). Save weights and heading sizes with **+** and confirm removals by right-click or **+ → Remove…**. Presets sync independently of style drafts and keep schema 9.
+
 # Style Controller 0.1.44
 
 - Share font presets across Quick Bar and every Settings font picker. Add a name or stack with optional shorthand and automatic fallbacks.

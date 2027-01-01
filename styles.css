@@ -2463,3 +2463,17 @@ body.style-controller-bottom-left-controls-left .workspace-split.mod-primary-spl
     min-width: 36px;
   }
 }
+
+.osc-inherit-hint:not(:empty) { margin-inline-start: 0.6em; }
+.osc-qb-hint, .osc-font-presets summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.osc-settings .setting-item-control:has(> .osc-font-presets) { flex-wrap: wrap; }
+.osc-preset-editor input[inputmode="decimal"] { flex: 1 1 55%; width: auto; }
+.osc-qb-fields [data-field$="Size"] .osc-qb-row button {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

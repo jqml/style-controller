@@ -1,16 +1,20 @@
 # Style Controller
 
-Latest release: **0.1.44**. See [release notes](RELEASE_NOTES.md) for the changes since 0.1.43.
+Latest release: **0.1.45**. See [release notes](RELEASE_NOTES.md) for the changes since 0.1.44.
 
 Style Controller is an Obsidian plugin for managing reusable style profiles, path overrides, and visual settings through a native settings interface. It applies profile values as CSS custom properties consumed by the plugin's static stylesheet; it does not edit theme files, snippets, or notes.
 
 Obsidian Appearance controls the global body font and size. Style Controller preserves legacy global values without applying them. An enabled **Base text** override can set a local font stack through Obsidian’s native `--font-text`. Leave the stack blank to inherit earlier rules, or type `inherit` in Settings to return to Appearance.
 
-## Shared font presets
+## Shared typography presets
 
 Open **Font presets** under a Settings font field, or use the chips in Quick Bar **Text** and **Headings**. Tap **+**, enter a name or CSS stack and an optional label, then choose **Add**. Short names get fallbacks. The preset saves immediately in plugin settings and selects the font in your draft. **Apply** commits the style.
 
 Right-click a chip or tap **+ → Remove…**, choose a preset and confirm. Removal leaves existing styles intact. **Inherit** and **System** are permanent. To restore a starter, add **Georgia**, **Times**, **Inter** or **Mono** by name.
+
+**Inherit** shows the primary family when available. Hover over the chip or hint for the full stack. When **All** shows Mixed, the tooltip lists each heading level.
+
+Type a **Text weight** from 1 to 1000, or save a number with **+**. For a title or individual heading, save a **Font size** with a number and unit (px, rem, em, %, pt). Numeric presets need no labels. All numeric chips except **Inherit** can be removed and added back. Preset changes sync across open pickers and survive **Revert**.
 
 ## Per-file quick bar
 

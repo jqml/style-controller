@@ -1007,3 +1007,215 @@ test("Settings can restore a starter after a failed save without changing the dr
   tab.hide();
   assert.equal(plugin.fontPresets.views.size, 0);
 });
+
+test("Inherit excludes the edited rule, honors folder and global fields, then reads live native styles", async t => {
+  const { plugin, views, click, chip, get, doc } = await setup(t);
+  const { settings } = plugin;
+  const native = '"Native Book", Arial, sans-serif';
+  const note = views[0].contentEl.createDiv({ cls: "cm-content" });
+  note.style.setProperty("--font-text", native);
+  note.style.fontWeight = "350";
+  const heading = note.createEl("h1");
+  heading.style.fontFamily = "Cambria, Georgia, serif";
+  heading.style.fontSize = "29px";
+  Object.assign(settings.global, { fontFamily: georgia, h1FontFamily: inter, h1Size: "22px" });
+  const folder = { id: "parent", enabled: true, type: "folder", pattern: "Work",
+    modules: { baseText: true, headings: true },
+    profile: { fontFamily: inter, h1FontFamily: georgia, textWeight: "550", h1Size: "2rem" } };
+  const file = { ...folder, id: "child", type: "file", pattern: "Work/Note.md",
+    profile: { fontFamily: georgia, h1FontFamily: inter, textWeight: "900", h1Size: "40px" } };
+  settings.overrides.push(folder, file);
+  const check = (field, label, full = label) => {
+    const root = get('[data-field="' + field + '"]');
+    const hint = root.querySelector(".osc-qb-hint");
+    assert.equal(hint.textContent, "Inherit · " + label);
+    assert.equal(hint.title, full);
+    assert.equal(presetButton(root, "Inherit").title, full);
+  };
+  await click(".osc-qb-text");
+  check("fontFamily", "Inter", inter);
+  check("textWeight", "550");
+  await click(".osc-qb-headings");
+  await chip("level", "H1");
+  check("h1FontFamily", "Georgia", georgia);
+  check("h1Size", "2rem");
+  const tab = plugin.settingTab;
+  tab.containerEl = doc.body.createDiv();
+  const draft = tab.getOverrideContext(file).value.profile;
+  const setting = new Setting(tab.containerEl);
+  tab.addFontControl(setting, draft, "h1FontFamily", "");
+  assert.equal(setting.controlEl.querySelector(".osc-inherit-hint").title, georgia);
+  folder.enabled = false;
+  await click(".osc-qb-text");
+  check("fontFamily", "Native Book", native);
+  check("textWeight", "350");
+  await click(".osc-qb-headings");
+  await chip("level", "H1");
+  check("h1FontFamily", "Inter", inter);
+  check("h1Size", "22px");
+  settings.global.h1FontFamily = settings.global.h1Size = "";
+  await chip("level", "H2");
+  await chip("level", "H1");
+  check("h1FontFamily", "Cambria", heading.style.fontFamily);
+  check("h1Size", "29px");
+});
+
+test("numeric preset settings normalize, deduplicate and preserve intentional empty lists", () => {
+  const { normalizeSettings } = record.exports;
+  const settings = normalizeSettings({ schemaVersion: 9,
+    weightPresets: [1, "001", 1000, 1001, 0, -1, "bold", "1.5", null],
+    sizePresets: ["1.50rem", "1.5rem", "0px", "-1em", "12pt", "2em", "120%", "16PX", "12vw", "1px;"]
+  });
+  assert.deepEqual(settings.weightPresets, ["1", "1000"]);
+  assert.deepEqual(settings.sizePresets, ["1.5rem", "12pt", "2em", "120%", "16px"]);
+  for (const key of ["weightPresets", "sizePresets"]) {
+    assert.deepEqual(normalizeSettings({ [key]: [] })[key], []);
+    assert.ok(normalizeSettings({ schemaVersion: 9 })[key].length >= 4);
+  }
+});
+
+test("custom weight validates before writing, reverts and applies independently of presets", async t => {
+  const ui = await setup(t);
+  const { click, writes, get } = ui;
+  await click(".osc-qb-text");
+  const before = writes.length;
+  for (const value of ["0", "1001", "bold", "1.5", "5e2", "0x10"]) {
+    typeValue(ui, "textWeight", value);
+    await click(apply);
+    assert.match(get(".osc-qb-error").textContent, /1000/);
+    assert.equal(writes.length, before);
+  }
+  for (const value of ["1", "450", "1000"]) {
+    typeValue(ui, "textWeight", value);
+    await click(apply);
+    assert.equal(writes.at(-1).overrides.at(-1).profile.textWeight, value);
+  }
+  typeValue(ui, "textWeight", "300");
+  await click(revert);
+  assert.equal(get(fieldInput("textWeight")).value, "1000");
+});
+
+for (const size of [false, true]) {
+  const field = size ? "h1Size" : "textWeight";
+  const key = size ? "sizePresets" : "weightPresets";
+  const starter = size ? "16px" : "400";
+  const custom = size ? "1.25rem" : "450";
+  test(field + " presets sync live, confirm removal both ways and detach", async t => {
+    const { plugin, click, chip, window, get, writes, doc } = await setup(t);
+    const tab = plugin.settingTab;
+    tab.containerEl = doc.body.createDiv();
+    const setting = new Setting(tab.containerEl);
+    const draft = { [field]: "" };
+    if (size) tab.addSizeControl(setting, draft, field, "20px");
+    else tab.addWeightControl(setting, draft, field, "");
+    await click(size ? ".osc-qb-headings" : ".osc-qb-text");
+    if (size) await chip("level", "H1");
+    const root = get('[data-field="' + field + '"]');
+    const editor = root.querySelector(".osc-preset-editor");
+    const press = label => presetButton(editor, label).click();
+    const context = label => presetButton(root, label).dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true }));
+    context("Inherit");
+    assert.equal(editor.childElementCount, 0);
+    await chip(field, "+");
+    assert.equal(editor.querySelectorAll("input").length, 1);
+    const input = editor.querySelector("input");
+    if (size) {
+      const select = editor.querySelector("select");
+      assert.deepEqual([...select.options].map(o => o.value), ["px", "rem", "em", "%", "pt"]);
+      select.value = "rem";
+    }
+    const before = writes.length;
+    for (const invalid of ["", "-1", "0", "bad", size ? "12px" : "1001"]) {
+      input.value = invalid;
+      press("Add");
+      assert.ok(editor.querySelector('[role="alert"]').textContent);
+      assert.equal(writes.length, before);
+    }
+    input.value = size ? "1.25" : "450";
+    press("Add");
+    await tick();
+    assert.equal(writes.at(-1)[key].at(-1), custom);
+    assert.equal(get(fieldInput(field)).value, custom);
+    assert.equal(draft[field], "");
+    assert.ok(presetButton(setting.controlEl, custom));
+    await click(revert);
+    assert.equal(get(fieldInput(field)).value, "");
+    await chip(field, custom);
+    await click(apply);
+    context(starter);
+    press("Cancel");
+    assert.ok(plugin.settings[key].includes(starter));
+    context(starter);
+    press("Remove");
+    await tick();
+    assert.ok(!plugin.settings[key].includes(starter));
+    assert.ok(!setting.controlEl.textContent.includes(starter));
+    await chip(field, "+");
+    editor.querySelector("input").value = size ? "16" : "400";
+    press("Add");
+    await tick();
+    assert.equal(writes.at(-1)[key].at(-1), starter);
+    await chip(field, "+");
+    press("Remove…");
+    assert.doesNotMatch(editor.textContent, /Inherit/);
+    press(custom);
+    assert.ok(plugin.settings[key].includes(custom));
+    press("Remove");
+    await tick();
+    assert.ok(!writes.at(-1)[key].includes(custom));
+    assert.equal(writes.at(-1).overrides.at(-1).profile[field], custom);
+    assert.equal(plugin[key].views.size, 2);
+    await click(".osc-qb-img");
+    assert.equal(plugin[key].views.size, 1);
+    plugin.onunload();
+    assert.equal(plugin[key].views.size, 0);
+  });
+}
+
+test("native fallback ignores the applied font class and restores scope, with per-level mixed tooltips", async t => {
+  const { plugin, views, doc, click, get } = await setup(t);
+  const view = views[0];
+  const scope = view.containerEl;
+  scope.className = "osc-style-scope style-controller-override-font-family-active sample";
+  const original = scope.className;
+  doc.head.createEl("style", { text: `
+    .cm-content { --font-text: "Native Serif", Cambria, serif; }
+    .style-controller-override-font-family-active .cm-content { --font-text: Inter, Arial, sans-serif; }
+  ` });
+  view.contentEl.createDiv({ cls: "cm-content" });
+  plugin.settings.overrides.push({ type: "file", pattern: view.file.path, enabled: true,
+    modules: { baseText: true }, profile: { fontFamily: inter } });
+  await click(".osc-qb-text");
+  assert.equal(get('[data-field="fontFamily"] .osc-qb-hint').textContent, "Inherit · Native Serif");
+  assert.equal(scope.className, original);
+  plugin.settings.global.h2FontFamily = georgia;
+  await click(".osc-qb-headings");
+  const mixed = get('[data-field="allFontFamily"] .osc-qb-hint');
+  assert.equal(mixed.textContent, "Inherit · Mixed");
+  assert.match(mixed.title, /H1 · Inter, Arial, sans-serif\nH2 · Georgia, 'Times New Roman', serif/);
+  assert.equal(scope.className, original);
+});
+
+test("failed numeric saves roll back and a late save cannot select a detached preset", async t => {
+  const { plugin, click, get, chip } = await setup(t);
+  await click(".osc-qb-text");
+  await chip("textWeight", "+");
+  const editor = get('[data-field="textWeight"] .osc-preset-editor');
+  const input = get('[data-field="textWeight"] > input');
+  editor.querySelector("input").value = "455";
+  plugin.saveData = async () => { throw new Error("write failed"); };
+  presetButton(editor, "Add").click();
+  await tick();
+  assert.ok(!plugin.settings.weightPresets.includes("455"));
+  assert.equal(input.value, "");
+  let finish;
+  plugin.saveData = () => new Promise(resolve => { finish = resolve; });
+  presetButton(editor, "Add").click();
+  await tick();
+  await click(".osc-qb-img");
+  finish();
+  await tick();
+  assert.equal(input.value, "");
+  assert.equal(plugin.weightPresets.views.size, 0);
+  assert.equal(plugin.settings.weightPresets.at(-1), "455");
+});
