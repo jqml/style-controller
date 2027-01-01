@@ -1,6 +1,6 @@
 # Style Controller
 
-Latest release: **0.1.45**. See [release notes](RELEASE_NOTES.md) for the changes since 0.1.44.
+Latest release: **0.1.46**. See [release notes](RELEASE_NOTES.md) for the changes since 0.1.45.
 
 Style Controller is an Obsidian plugin for managing reusable style profiles, path overrides, and visual settings through a native settings interface. It applies profile values as CSS custom properties consumed by the plugin's static stylesheet; it does not edit theme files, snippets, or notes.
 

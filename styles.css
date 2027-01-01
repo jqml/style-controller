@@ -2373,7 +2373,15 @@ body.style-controller-bottom-left-controls-left .workspace-split.mod-primary-spl
 .osc-qb-popover[aria-label="Text"] { width: 280px; }
 .osc-qb-popover[aria-label="Headings"] { width: 300px; }
 .osc-qb-popover[aria-label="Rules"] { width: 310px; }
-.osc-qb-popover { grid-template-columns: minmax(0, 1fr); }
+.osc-qb-popover {
+  grid-template-columns: minmax(0, 1fr);
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+.osc-qb-popover button, .osc-preset-row button, .osc-preset-editor button {
+  touch-action: manipulation;
+}
 .osc-qb-rule {
   border: 1px solid var(--background-modifier-border);
   border-radius: var(--radius-s);
@@ -2399,6 +2407,12 @@ body.style-controller-bottom-left-controls-left .workspace-split.mod-primary-spl
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
+/* Give a lone add button the full last row, including after preset edits. */
+.osc-qb-fields [data-field$="FontFamily" i] .osc-qb-row button:last-child:nth-child(3n+1),
+.osc-qb-fields [data-field$="Size"]:not([data-field="allSize"]) .osc-qb-row button:last-child:nth-child(4n+1) {
+  grid-column: 1 / -1;
+}
+.osc-qb-fields [data-field="textWeight"] .osc-qb-row button { flex: 1 0 auto; }
 .osc-qb-fields input[type="text"].is-custom { border-color: var(--interactive-accent); }
 .osc-qb-footer {
   position: sticky;
@@ -2456,6 +2470,14 @@ body.style-controller-bottom-left-controls-left .workspace-split.mod-primary-spl
   text-overflow: ellipsis;
 }
 .osc-preset-editor { overflow-wrap: anywhere; }
+.osc-preset-editor:not(:empty) {
+  padding: 6px;
+  border-radius: var(--radius-s);
+  background: var(--background-secondary);
+  justify-content: flex-end;
+}
+.osc-preset-editor > div { font-size: var(--font-ui-smaller); line-height: 1.35; }
+.osc-preset-editor button { padding-inline: 8px; }
 @media (pointer: coarse) {
   .osc-font-presets summary { line-height: 36px; }
   .osc-preset-row button, .osc-preset-editor button {

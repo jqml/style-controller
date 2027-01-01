@@ -57,6 +57,7 @@ export function normalizeFontPresets(raw: unknown): Preset[] {
 function action(parent: HTMLElement, text: string, run: () => void) {
   const button = parent.createEl("button", { text });
   button.type = "button";
+  button.onmousedown = event => event.preventDefault();
   button.onclick = run;
   return button;
 }
@@ -111,17 +112,27 @@ export function describeInheritance(target: HTMLElement, buttons: Map<string, HT
   }
 }
 
+const activeEditors = new WeakMap<Document, { editor: HTMLElement; close: (restoreFocus?: boolean) => void }>();
+
+export function dismissPresetEditor(root: HTMLElement, restoreFocus = false) {
+  const active = activeEditors.get(root.ownerDocument);
+  if (!active || !root.contains(active.editor)) return false;
+  active.close(restoreFocus);
+  return true;
+}
+
 export class FontPresets {
-  private views = new Map<HTMLElement, () => void>();
+  private views = new Map<HTMLElement, { render: () => void; reset: () => void }>();
   private busy = false;
 
   constructor(private read: () => Preset[], private write: (items: Preset[]) => Promise<void>,
     private valid: (value: string) => boolean, private kind: "font" | NumericKind = "font") {}
 
   detach(root?: HTMLElement) {
-    for (const line of this.views.keys()) {
+    for (const [line, view] of this.views) {
       if (!root || root.contains(line)) {
         this.views.delete(line);
+        view.reset();
         line.replaceChildren();
         if (line.nextElementSibling?.classList.contains("osc-preset-editor")) line.nextElementSibling.remove();
       }
@@ -139,33 +150,76 @@ export class FontPresets {
     } finally {
       this.busy = false;
     }
-    this.views.forEach(render => render());
+    this.views.forEach(view => view.render());
     done();
   }
 
   mount(line: HTMLElement, current: () => string, choose: (value: string) => void,
     buttons: Map<string, HTMLButtonElement>, sync: () => void, resize = () => {}) {
+    const doc = line.ownerDocument;
     const editor = line.parentElement.createDiv({ cls: "osc-preset-editor" });
     line.after(editor);
     let remove: HTMLButtonElement | undefined;
-    const reset = () => {
+    let trigger: HTMLButtonElement;
+    let confirming: string | undefined;
+    // Wait for click. Collapsing an earlier row on pointerdown can move the
+    // intended target out from under the pointer before mouseup.
+    const outside = (event: Event) => {
+      if (!event.composedPath().includes(editor)) reset();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) reset(true);
+    };
+    const reset = (restoreFocus = false) => {
+      if (activeEditors.get(doc)?.editor !== editor) return;
+      activeEditors.delete(doc);
+      doc.removeEventListener("click", outside, true);
+      doc.removeEventListener("keydown", escape, true);
+      confirming = undefined;
       remove = undefined;
       editor.onkeydown = null;
       editor.replaceChildren();
       resize();
+      if (restoreFocus) trigger.focus({ preventScroll: true });
     };
+    const claim = (source: HTMLButtonElement) => {
+      activeEditors.get(doc)?.close();
+      trigger = source;
+      activeEditors.set(doc, { editor, close: reset });
+      doc.addEventListener("click", outside, true);
+      // Quick Bar already handles Escape at the dialog level.
+      if (!line.closest(".osc-qb-popover")) doc.addEventListener("keydown", escape, true);
+    };
+    const dismissMenu = (event: MouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      activeEditors.get(doc)?.close();
+    };
+    line.oncontextmenu = editor.oncontextmenu = dismissMenu;
     const confirm = (item: Preset) => {
-      reset();
+      if (confirming === item.value) {
+        reset();
+        return;
+      }
+      claim(buttons.get(item.value));
+      confirming = item.value;
       editor.createDiv({ text: 'Remove “' + item.label + '” from all pickers? Existing styles will stay unchanged.' });
-      action(editor, "Cancel", reset).focus();
+      const cancel = action(editor, "Cancel", () => reset(true));
       action(editor, "Remove", () => {
         const remaining = this.read().filter(p => p.label !== item.label || p.value !== item.value);
-        if (remaining.length < this.read().length) void this.persist(remaining, reset);
+        if (remaining.length < this.read().length) void this.persist(remaining, () => {
+          if (editor.contains(cancel)) reset();
+        });
       }).addClass("mod-warning");
       resize();
+      cancel.focus({ preventScroll: true });
     };
+    let plus: HTMLButtonElement;
     const manage = () => {
-      reset();
+      claim(plus);
       const field = editor.createEl("input");
       const kind = this.kind;
       field.type = "text";
@@ -210,7 +264,7 @@ export class FontPresets {
             error.textContent = name ? "Use a unique label and font stack." : "This preset already exists.";
           } else {
             void this.persist([...this.read(), item], () => {
-              if (this.views.has(line)) {
+              if (this.views.has(line) && editor.contains(field)) {
                 reset();
                 choose(value);
               }
@@ -227,21 +281,21 @@ export class FontPresets {
         }
       };
       action(editor, "Add", add).addClass("mod-cta");
-      action(editor, "Cancel", reset);
+      action(editor, "Cancel", () => reset(true));
       remove = action(editor, "Remove…", () => {
-        reset();
+        claim(plus);
         editor.createDiv({ text: "Choose a preset to remove" });
         for (const item of this.read()) action(editor, item.label, () => confirm(item));
-        action(editor, "Cancel", reset);
+        const cancel = action(editor, "Cancel", () => reset(true));
         resize();
+        cancel.focus({ preventScroll: true });
       });
       remove.hidden = !this.read().length;
       resize();
-      field.focus();
+      field.focus({ preventScroll: true });
     };
     const render = () => {
       if (remove) remove.hidden = !this.read().length;
-      else reset();
       buttons.clear();
       line.replaceChildren();
       const fixed = this.kind === "font" ? permanent : permanent.slice(0, 1);
@@ -257,13 +311,17 @@ export class FontPresets {
           };
         }
       }
-      const plus = action(line, "+", manage);
+      plus = action(line, "+", manage);
+      if (activeEditors.get(doc)?.editor === editor) {
+        trigger = buttons.get(confirming) ?? plus;
+        if (confirming && !buttons.has(confirming)) reset();
+      }
       plus.title = "Add or remove " + this.kind + " presets";
       plus.setAttribute("aria-label", plus.title);
       sync();
       resize();
     };
-    this.views.set(line, render);
+    this.views.set(line, { render, reset });
     render();
   }
 }

@@ -1,3 +1,8 @@
+# Style Controller 0.1.46
+
+- Only one inline preset confirmation or add/remove editor stays open at a time across font, weight, and size pickers.
+- Click a preset to select it immediately, right-click to switch or dismiss removal, or press Escape once to keep your Quick Bar draft.
+
 # Style Controller 0.1.45
 
 - See the inherited font beside the picker and hover for its full stack. Global body fonts remain under Obsidian Appearance.

@@ -1013,11 +1013,11 @@ test("Inherit excludes the edited rule, honors folder and global fields, then re
   const { settings } = plugin;
   const native = '"Native Book", Arial, sans-serif';
   const note = views[0].contentEl.createDiv({ cls: "cm-content" });
-  note.style.setProperty("--font-text", native);
-  note.style.fontWeight = "350";
+  const bodyStyles = { "--font-text": native, "font-weight": "350" };
+  note.setCssProps(bodyStyles);
   const heading = note.createEl("h1");
-  heading.style.fontFamily = "Cambria, Georgia, serif";
-  heading.style.fontSize = "29px";
+  const headingStyles = { "font-family": "Cambria, Georgia, serif", "font-size": "29px" };
+  heading.setCssProps(headingStyles);
   Object.assign(settings.global, { fontFamily: georgia, h1FontFamily: inter, h1Size: "22px" });
   const folder = { id: "parent", enabled: true, type: "folder", pattern: "Work",
     modules: { baseText: true, headings: true },
@@ -1178,11 +1178,16 @@ test("native fallback ignores the applied font class and restores scope, with pe
   const scope = view.containerEl;
   scope.className = "osc-style-scope style-controller-override-font-family-active sample";
   const original = scope.className;
-  doc.head.createEl("style", { text: `
-    .cm-content { --font-text: "Native Serif", Cambria, serif; }
-    .style-controller-override-font-family-active .cm-content { --font-text: Inter, Arial, sans-serif; }
-  ` });
-  view.contentEl.createDiv({ cls: "cm-content" });
+  const content = view.contentEl.createDiv({ cls: "cm-content" });
+  const computed = doc.defaultView.getComputedStyle.bind(doc.defaultView);
+  doc.defaultView.getComputedStyle = element => {
+    const style = computed(element);
+    if (element === content) {
+      const overridden = scope.classList.contains("style-controller-override-font-family-active");
+      style.setProperty("--font-text", overridden ? inter : '"Native Serif", Cambria, serif');
+    }
+    return style;
+  };
   plugin.settings.overrides.push({ type: "file", pattern: view.file.path, enabled: true,
     modules: { baseText: true }, profile: { fontFamily: inter } });
   await click(".osc-qb-text");
@@ -1218,4 +1223,176 @@ test("failed numeric saves roll back and a late save cannot select a detached pr
   assert.equal(input.value, "");
   assert.equal(plugin.weightPresets.views.size, 0);
   assert.equal(plugin.settings.weightPresets.at(-1), "455");
+});
+
+test("only one inline preset confirmation or add editor stays open at a time", async t => {
+  const { doc, click, get } = await setup(t);
+  const context = (field, label) => {
+    const button = presetButton(get(`[data-field="${field}"] .osc-qb-row`), label);
+    button.dispatchEvent(new doc.defaultView.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  };
+  await click(".osc-qb-text");
+  const fontEditor = get('[data-field="fontFamily"] .osc-preset-editor');
+  const weightEditor = get('[data-field="textWeight"] .osc-preset-editor');
+  context("fontFamily", "Inter");
+  assert.match(fontEditor.textContent, /Remove “Inter”/);
+  assert.equal(weightEditor.textContent, "");
+  context("textWeight", "500");
+  assert.equal(fontEditor.textContent, "");
+  assert.match(weightEditor.textContent, /Remove “500”/);
+  presetButton(get('[data-field="fontFamily"] .osc-qb-row'), "+").click();
+  assert.equal(weightEditor.textContent, "");
+  assert.ok(fontEditor.querySelector("input"));
+  presetButton(get('[data-field="textWeight"] .osc-qb-row'), "400").click();
+  assert.equal(fontEditor.textContent, "");
+  assert.equal(weightEditor.textContent, "");
+  await click(".osc-qb-headings");
+  presetButton(get('[data-field="level"] .osc-qb-row'), "H1").click();
+  const hFontEditor = get('[data-field="h1FontFamily"] .osc-preset-editor');
+  const hSizeEditor = get('[data-field="h1Size"] .osc-preset-editor');
+  context("h1FontFamily", "Georgia");
+  assert.match(hFontEditor.textContent, /Remove “Georgia”/);
+  context("h1Size", "24px");
+  assert.equal(hFontEditor.textContent, "");
+  assert.match(hSizeEditor.textContent, /Remove “24px”/);
+});
+
+test("preset menus switch, toggle and yield to the first click without moving its target on press", async t => {
+  const { window, get, click } = await setup(t);
+  await click(".osc-qb-text");
+  const weight = get('[data-field="textWeight"] .osc-qb-row');
+  const font = get('[data-field="fontFamily"] .osc-qb-row');
+  const box = get(".osc-qb-popover");
+  const open = () => box.querySelectorAll(".osc-preset-editor:not(:empty)");
+  const menu = target => {
+    const event = new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 });
+    assert.equal(target.dispatchEvent(event), false);
+  };
+  const six = presetButton(weight, "600");
+  presetButton(weight, "500").click();
+  for (const label of ["600", "400", "500", "700", "700"]) {
+    const target = presetButton(weight, label);
+    const toggle = open()[0]?.textContent.includes("“" + label + "”");
+    menu(target);
+    assert.equal(open().length, toggle ? 0 : 1);
+    if (!toggle) assert.ok(open()[0].textContent.includes("“" + label + "”"));
+    assert.equal(weight.querySelector('[aria-pressed=true]').textContent, "500");
+  }
+  for (const target of [presetButton(weight, "Inherit"), presetButton(font, "System"), presetButton(font, "+"), box]) {
+    menu(six);
+    menu(target);
+    assert.equal(open().length, 0);
+  }
+  for (const label of ["400", "600", "700", "Inherit"]) {
+    menu(six);
+    if (label === "700") menu(presetButton(font, "Inter"));
+    const target = presetButton(weight, label);
+    assert.equal(target.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, cancelable: true })), false);
+    assert.equal(open().length, 1);
+    target.dispatchEvent(new window.MouseEvent("mouseup", { bubbles: true }));
+    target.click();
+    assert.equal(target.getAttribute("aria-pressed"), "true");
+    assert.equal(open().length, 0);
+  }
+});
+
+test("Escape peels off the inline editor before closing a dirty popover", async t => {
+  const { doc, window, get, click, chip } = await setup(t);
+  await click(".osc-qb-text");
+  await chip("textWeight", "500");
+  const box = get(".osc-qb-popover");
+  const escape = (repeat = false) => doc.activeElement.dispatchEvent(
+    new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, repeat }));
+  for (const label of ["+", "Inter"]) {
+    const trigger = presetButton(get('[data-field="fontFamily"] .osc-qb-row'), label);
+    if (label === "+") trigger.click();
+    else trigger.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true }));
+    assert.ok(box.querySelector(".osc-preset-editor:not(:empty)"));
+    escape();
+    escape(true);
+    assert.equal(doc.activeElement, trigger);
+    assert.equal(box.querySelector(".osc-preset-editor:not(:empty)"), null);
+    assert.equal(get(fieldInput("textWeight")).value, "500");
+    assert.equal(get(apply).disabled, false);
+  }
+  escape();
+  assert.equal(box.isConnected, false);
+});
+
+test("other popover controls dismiss inline editors and still act on the draft", async t => {
+  const { get, click, chip, window } = await setup(t);
+  await click(".osc-qb-text");
+  const box = get(".osc-qb-popover");
+  const closed = () => assert.equal(box.querySelector(".osc-preset-editor:not(:empty)"), null);
+  await chip("textWeight", "500");
+  for (const selector of [".osc-qb-fields", '[data-field="textWeight"] > input', 'input[type="color"]', revert]) {
+    await chip("fontFamily", "+");
+    await click(selector);
+    closed();
+  }
+  assert.equal(get(fieldInput("textWeight")).value, "");
+  const color = get('[data-field="textColor"] input');
+  color.value = "#abcdef";
+  color.dispatchEvent(new window.Event("input"));
+  await chip("fontFamily", "+");
+  await chip("textColor", "Clear");
+  closed();
+  assert.equal(color.value, "#000000");
+  await chip("textWeight", "500");
+  presetButton(get('[data-field="fontFamily"] .osc-qb-row'), "Inter")
+    .dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true }));
+  await click(apply);
+  closed();
+  assert.equal(get(apply).disabled, true);
+  assert.equal(get(fieldInput("textWeight")).value, "500");
+  await click(".osc-qb-headings");
+  await chip("allFontFamily", "+");
+  await chip("level", "H2");
+  assert.ok(get('[data-field="h2Size"]'));
+  assert.equal(get(".osc-qb-popover").querySelector(".osc-preset-editor:not(:empty)"), null);
+});
+
+test("Settings right-click and Escape follow the same preset rules", async t => {
+  const { plugin, doc, window } = await setup(t);
+  const tab = plugin.settingTab;
+  tab.containerEl = doc.body.createDiv();
+  const setting = new Setting(tab.containerEl);
+  const draft = { textWeight: "500" };
+  tab.addWeightControl(setting, draft, "textWeight", "");
+  const row = setting.controlEl.querySelector(".osc-preset-row");
+  const editor = setting.controlEl.querySelector(".osc-preset-editor");
+  const menu = label => assert.equal(presetButton(row, label).dispatchEvent(
+    new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true })), false);
+  menu("600");
+  menu("Inherit");
+  assert.equal(editor.childElementCount, 0);
+  menu("600");
+  menu("700");
+  assert.match(editor.textContent, /Remove “700”/);
+  presetButton(row, "400").click();
+  assert.equal(draft.textWeight, "400");
+  assert.equal(editor.childElementCount, 0);
+  presetButton(row, "+").click();
+  editor.querySelector("input").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  assert.equal(editor.childElementCount, 0);
+  assert.equal(doc.activeElement, presetButton(row, "+"));
+});
+
+test("a late preset save respects a newer selection and confirmation", async t => {
+  const { plugin, click, chip, window, get } = await setup(t);
+  await click(".osc-qb-text");
+  await chip("textWeight", "+");
+  const root = get('[data-field="textWeight"]');
+  const editor = root.querySelector(".osc-preset-editor");
+  editor.querySelector("input").value = "455";
+  let finish;
+  plugin.saveData = () => new Promise(resolve => { finish = resolve; });
+  presetButton(editor, "Add").click();
+  await chip("textWeight", "700");
+  presetButton(root, "600").dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true }));
+  finish();
+  await tick();
+  assert.equal(presetButton(root, "700").getAttribute("aria-pressed"), "true");
+  assert.match(editor.textContent, /Remove “600”/);
+  assert.ok(presetButton(root, "455"));
 });

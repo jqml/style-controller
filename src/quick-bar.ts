@@ -1,4 +1,4 @@
-import { describeInheritance, numericValue, normalizeQuickFont, type FontPresets } from "./font-presets";
+import { dismissPresetEditor, describeInheritance, numericValue, normalizeQuickFont, type FontPresets } from "./font-presets";
 import { MarkdownView, Notice, type App, type Events, type EventRef, type Plugin } from "obsidian";
 
 const id = "style-controller";
@@ -375,6 +375,11 @@ export class QuickBar {
     box.setAttribute("role", "dialog");
     box.setAttribute("aria-label", panel);
 
+    box.oncontextmenu = event => {
+      event.preventDefault();
+      event.stopPropagation();
+      dismissPresetEditor(box);
+    };
     const viewport = win.visualViewport;
     const position = () => {
       const x = (viewport?.offsetLeft ?? 0) + 6, y = (viewport?.offsetTop ?? 0) + 6;
@@ -400,9 +405,10 @@ export class QuickBar {
       }
     };
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        close();
+      if (event.key === "Escape" && !event.isComposing) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat && !dismissPresetEditor(box, true)) close();
       }
     };
     const close = () => {
